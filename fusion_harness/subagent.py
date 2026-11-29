@@ -55,6 +55,10 @@ class SubagentResult:
     turns: int = 0
     tokens_spent: int = 0
     error: str = ""
+    # Issue #188: per-class usage snapshot for downstream consumers (studio
+    # teams.run_member payload). Ledger wired = full TokenLedger balance
+    # (prompt/completion/reasoning/total); no ledger = aggregate only.
+    usage: Dict[str, int] = field(default_factory=dict)
 
 
 AgentFn = Callable[[SubagentSpec, "SubagentSession"], Awaitable[str]]
@@ -140,6 +144,23 @@ class SubagentSession:
     @property
     def violations(self) -> List[str]:
         return list(self._violations)
+
+    def usage_snapshot(self) -> Dict[str, int]:
+        """Issue #188: per-class usage breakdown for the result. The
+        TokenLedger already tracks prompt/completion separately — recompute
+        from it (never drift); without a ledger only the aggregate exists."""
+        if self.ledger is not None:
+            try:
+                bal = self.ledger.balance(scope=self.subagent_id)
+                return {
+                    "prompt_tokens": int(bal.get("prompt_tokens", 0)),
+                    "completion_tokens": int(bal.get("completion_tokens", 0)),
+                    "reasoning_tokens": int(bal.get("reasoning_tokens", 0)),
+                    "total_tokens": int(bal.get("total_tokens", 0)),
+                }
+            except Exception as exc:
+                logger.warning("usage snapshot from ledger failed: %s", exc)
+        return {"total_tokens": int(self.tokens_spent)}
 
 
 class SubagentRunner:
@@ -254,6 +275,7 @@ class SubagentRunner:
                 turns=session.turns,
                 tokens_spent=session.tokens_spent,
                 error=str(exc),
+                usage=session.usage_snapshot(),
             )
             self._emit(
                 "subagent_end", {"subagent_id": subagent_id, "status": "failed", "error": str(exc)}
@@ -267,6 +289,7 @@ class SubagentRunner:
             summary=summary,
             turns=session.turns,
             tokens_spent=session.tokens_spent,
+            usage=session.usage_snapshot(),
         )
         self._emit(
             "subagent_end",
