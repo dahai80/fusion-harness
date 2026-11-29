@@ -465,18 +465,13 @@ class TeamRuntime:
 
     def _usage_snapshot(self, session: "Any") -> Dict[str, int]:
         """run_finished usage straight from the funnel ledger (tolerance 0
-        against funnels totals — no re-aggregation). Falls back to the
-        session counter when no ledger is wired."""
-        ledger = getattr(session, "ledger", None)
-        if ledger is not None:
-            bal = ledger.balance(scope=getattr(session, "subagent_id", None))
-            return {
-                "prompt_tokens": int(bal.get("prompt_tokens", 0)),
-                "completion_tokens": int(bal.get("completion_tokens", 0)),
-                "reasoning_tokens": int(bal.get("reasoning_tokens", 0)),
-                "total_tokens": int(bal.get("total_tokens", 0)),
-            }
-        return {"total_tokens": int(getattr(session, "tokens_spent", 0))}
+        against funnels totals — no re-aggregation). Delegates to the
+        session's own snapshot (issue #188): ledger balance when wired,
+        aggregate counter otherwise."""
+        try:
+            return session.usage_snapshot()
+        except AttributeError:
+            return {"total_tokens": int(getattr(session, "tokens_spent", 0))}
 
     @staticmethod
     def _truncate_utf8(text: str, cap: int) -> str:
@@ -642,6 +637,7 @@ class TeamRuntime:
                 "status": result.status,
                 "summary": result.summary[:500],
                 "tokens": result.tokens_spent,
+                "usage": dict(result.usage),
             }
         )
         self._emit(

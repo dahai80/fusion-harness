@@ -97,6 +97,7 @@ Structural domain separation: **durable** events are `session_log.SessionEvent`;
 - One primitive, not a fleet framework: `SubagentRunner.run(spec, agent_fn, parent_tools, parent_mode)` returns a `SubagentResult` — summary/status/turns/tokens only; child events surface as `SUBAGENT_START`/`SUBAGENT_END` on the lifecycle bus.
 - Child narrowing is monotonic: tool surface = parent ∩ spec allowlist; permission mode = stricter of parent and spec (strictness: bypass < approved < default < plan); budget/turn caps are additive. Violations flag status `capped`, never widen authority.
 - Agent execution is an injected async callable — the kernel owns isolation and accounting, not orchestration ladders.
+- **Usage breakdown (issue #188)**: `SubagentResult.usage` carries a per-class snapshot — `SubagentSession.usage_snapshot()` recomputes the wired `TokenLedger` balance (`prompt_tokens`/`completion_tokens`/`reasoning_tokens`/`total_tokens`, never drifts from entries); without a ledger only `total_tokens` exists. `TeamRuntime.run_member` propagates it in the task-board result record and run streams; aggregate `tokens_spent` unchanged.
 ## 10. Resumable Checkpoints (0.8.0, plan P2-2)
 - `CheckpointStore` (sqlite, WAL, `synchronous=FULL`): `CheckpointState` = messages + budget + permission mode + outbox offset; `save/latest/load/list/prune`.
 - Resume contract: state rebuild reads a checkpoint; committed tool effects are never re-executed — the outbox receipt cache owns effect idempotency (checkpoint restore + redelivery is safe by construction).
