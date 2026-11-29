@@ -7,14 +7,30 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.33.0
-updated: 2026-11-27
+version: 0.34.0
+updated: 2026-11-30
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.34.0 (2026-11-30)
+
+### Added
+
+- Evolution memory (#178): SIM-shaped `EvolutionRecord`s (rationale / predicted / observed / eval context, arXiv 2611.18856), verdict-gated `EvolutionMemory.append`, JSONL persistence, component-scoped summaries, deterministic `evals/evolution_bench.py` gate. See `docs/contract.md` #44.
+- Selection protocol (#179, #180): `compare()` noise-band + two-sided permutation A/B gate (Winner's-Curse discipline, arXiv 2610.09239) and `compare_paired()` sign-flip permutation for same-fixture trials; seeded, deterministic, pure stdlib. See `docs/contract.md` #45.
+- Skill coverage labeling + injection audit (#183, fixes #182): `skill_coverage` module labels each skill instruction `follow` / `not-follow` / `not-covered` (C3, arXiv 2611.25429), `analyze_tap_jsonl` + `CoverageLedger` per-instruction counts; `skill_injection_audit` event enumerates what the harness injected (C4, arXiv 2608.17684). See `docs/contract.md` #46.
+- Prompt-evolution loop (#184): `evals/prompt_evolution.py` `evolve_prompt` propose -> score -> paired-gate -> record kernel, `oracle_score` marker+rule recall, verdict-gated `EvolutionRecord` per round. See `docs/contract.md` #47; package-root exports in #185.
+- Review state + reviewer independence (#187, fixes #186): opt-in `requires_independent_review` with `REVIEW_STATES` transitions, provenance on task results, fail-closed self-review refusal, done gate. See `docs/contract.md` #48.
+- Per-class usage breakdown on `SubagentResult` (#189, fixes #188): `usage` snapshot recomputed from the wired `TokenLedger` (prompt/completion/reasoning/total), aggregate-only fallback; propagated to team task-board result records. See `docs/contract.md` #9.
+
+### Changed
+
+- Evolvable compaction summary prompt (#191, fixes #190): `CompactionConfig.summary_instructions` replaces the MLX summary-prompt instruction sentence (default None = byte-identical canonical prompt); refusal-retry reworded prompt unchanged. Runtime installation point for evolution-gated prompts (contract #14 + #47).
+- Selection protocol exports at package root (#181): `compare` / `compare_paired` / `HoldoutSplit` mirrored the evolution-memory export pattern.
 
 ## 0.33.0 (2026-11-27)
 
