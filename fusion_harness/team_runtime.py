@@ -94,6 +94,17 @@ _TASK_TRANSITIONS = {
     ("queued", "in_progress"),
     ("blocked", "cancelled"),
 }
+# Review states (issue #186): opt-in per task. A task declaring
+# `requires_independent_review` cannot reach `done` until `review_state`
+# is `approved` — recorded by a reviewer whose identity differs from the
+# author member. Flat teams (flag off) keep byte-identical behavior.
+REVIEW_STATES = ("none", "needs_review", "needs_fix", "approved")
+_REVIEW_TRANSITIONS = {
+    ("none", "needs_review"),
+    ("needs_review", "approved"),
+    ("needs_review", "needs_fix"),
+    ("needs_fix", "needs_review"),
+}
 WAKEUP_CAP_PER_TASK = 8
 _WAKEUP_KINDS = ("at", "every")
 _WAKEUP_TIMEOUT_ACTIONS = ("wake", "end")
@@ -146,12 +157,22 @@ class TeamTask:
     artifact_refs: List[str] = field(default_factory=list)
     episodes: List[str] = field(default_factory=list)
     metadata: Dict[str, Any] = field(default_factory=dict)
+    requires_independent_review: bool = False
+    review_state: str = "none"
+    reviewer: str = ""
 
     def __post_init__(self) -> None:
         if not self.title or not isinstance(self.title, str):
             raise TeamStateError("task title required")
         if self.status not in _TASK_STATUSES:
             raise TeamStateError("unknown task status: %s" % self.status)
+        if self.review_state not in REVIEW_STATES:
+            raise TeamStateError(
+                "unknown review state: %s (allowed: %s)"
+                % (self.review_state, "|".join(REVIEW_STATES))
+            )
+        if self.requires_independent_review and self.review_state == "none":
+            self.review_state = "needs_review"
 
 
 @dataclass
@@ -295,6 +316,15 @@ class TeamRuntime:
             )
         if target == "blocked" and not (blocked_by or task.blocked_by):
             raise TeamStateError("blocked requires non-empty blocked_by (task=%s)" % task_id)
+        if (
+            target == "done"
+            and task.requires_independent_review
+            and task.review_state != "approved"
+        ):
+            raise TeamStateError(
+                "task=%s requires independent review before done "
+                "(review_state=%s, reason=review_not_approved)" % (task_id, task.review_state)
+            )
         task.status = target
         if blocked_by is not None:
             task.blocked_by = list(blocked_by)
@@ -314,6 +344,74 @@ class TeamRuntime:
             task.assignee = member_name
         self._emit("team.task.claimed", {"task_id": task_id, "member": member_name})
         return True
+
+    def submit_for_review(self, task_id: str) -> None:
+        """Move the task's review_state to needs_review (issue #186).
+        Independent of task.status — a rework loop may resubmit from any
+        non-terminal status."""
+        self._require_active()
+        task = self._require_task(task_id)
+        if (task.review_state, "needs_review") not in _REVIEW_TRANSITIONS:
+            raise TeamStateError(
+                "illegal review transition %s -> needs_review (task=%s)"
+                % (task.review_state, task_id)
+            )
+        task.review_state = "needs_review"
+        self._emit("team.task.review", {"task_id": task_id, "review_state": "needs_review"})
+
+    def record_review(self, task_id: str, reviewer: str, verdict: str) -> None:
+        """Record a reviewer verdict (approved | needs_fix) with provenance.
+        When the task declares `requires_independent_review`, the kernel
+        fails closed on a self-review: reviewer == assignee raises
+        TeamStateError with reason reviewer_independence_violation — a
+        self-review is never distinguishable downstream, so it must never
+        land."""
+        self._require_active()
+        task = self._require_task(task_id)
+        if not reviewer:
+            raise TeamStateError("reviewer identity required (task=%s)" % task_id)
+        if verdict not in ("approved", "needs_fix"):
+            raise TeamStateError(
+                "unknown review verdict: %s (allowed: approved|needs_fix)" % verdict
+            )
+        self.definition.member(reviewer)
+        author = task.assignee or ""
+        independent = reviewer != author
+        if task.requires_independent_review and not independent:
+            raise TeamStateError(
+                "reviewer independence violated (task=%s reviewer=%s author=%s, "
+                "reason=reviewer_independence_violation)" % (task_id, reviewer, author)
+            )
+        if (
+            task.review_state,
+            "approved" if verdict == "approved" else "needs_fix",
+        ) not in _REVIEW_TRANSITIONS:
+            raise TeamStateError(
+                "illegal review transition %s -> %s (task=%s)"
+                % (task.review_state, verdict, task_id)
+            )
+        task.review_state = verdict
+        task.reviewer = reviewer
+        results = task.metadata.setdefault("results", [])
+        results.append(
+            {
+                "type": "review",
+                "reviewer": reviewer,
+                "author": author,
+                "verdict": verdict,
+                "independent": independent,
+            }
+        )
+        self._emit(
+            "team.task.review",
+            {
+                "task_id": task_id,
+                "review_state": verdict,
+                "reviewer": reviewer,
+                "author": author,
+                "independent": independent,
+            },
+        )
 
     def task(self, task_id: str) -> TeamTask:
         return self._require_task(task_id)
