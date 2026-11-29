@@ -113,6 +113,12 @@ class CompactionConfig:
     # warning and emits `compaction_validated` — it never gates or reverts
     # the compaction (upgrade, not dependency). None = zero behavior change.
     validator: Any = None
+    # Issue #190: optional replacement for the hardcoded instruction sentence
+    # of the MLX compaction summary prompt. Consumers that run the prompt
+    # evolution loop (evolve_prompt + oracle_score, contract section 47) can
+    # install a gated, kept prompt here. None (the default) keeps the
+    # canonical prompt byte-for-byte — evolution is an opt-in upgrade.
+    summary_instructions: str | None = None
 
     def __post_init__(self) -> None:
         if self.trigger_ratio is not None and not 0.0 < self.trigger_ratio <= 1.0:
@@ -311,8 +317,7 @@ class Compactor:
             "items that appear in it. Output bullet lines only.\n\n" + body
         )
 
-    @staticmethod
-    def _summary_prompt(messages: list[dict], hard: bool) -> str:
+    def _summary_prompt(self, messages: list[dict], hard: bool) -> str:
         lines = []
         for m in messages[:80]:
             role = m.get("role", "")
@@ -322,11 +327,14 @@ class Compactor:
             if content:
                 lines.append(f"{role}: {content[:400]}")
         body = "\n".join(lines)[:12000]
-        return (
-            "Summarize this agent conversation for continuation. Keep concrete "
-            "decisions, file paths, interfaces, constraints and open TODOs. "
-            "Be terse, use bullet lines.\n\n" + body
-        )
+        instructions = getattr(self.config, "summary_instructions", None)
+        if not instructions:
+            instructions = (
+                "Summarize this agent conversation for continuation. Keep concrete "
+                "decisions, file paths, interfaces, constraints and open TODOs. "
+                "Be terse, use bullet lines."
+            )
+        return instructions + "\n\n" + body
 
     def compact(
         self,

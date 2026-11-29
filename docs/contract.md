@@ -86,7 +86,6 @@ Contract rules:
 - A policy `deny` short-circuits before the guard stage (guards never observe denied calls).
 ## 7. Durable Session Event Log (0.3.0, issue #4)
 Structural domain separation: **durable** events are `session_log.SessionEvent`; **live** events are `funnels.LifecycleEvent`. `SessionEventLog.append_event()` raises `TypeError` on anything that is not a `SessionEvent`.
-
 - Append-only: monotonically increasing `seq`; non-monotonic append raises `LogSchemaError`. JSONL persistence opens in append mode and fsyncs per event.
 - Every record carries `schema_version` (`SCHEMA_VERSION = 1`); `load()` rejects newer schemas (`LogSchemaError`) and corrupt lines.
 - `replay()` reduces to `SessionState`: `messages`, `completed_tool_calls` (paired by `call_id`), `compactions`, `ended`, `event_count`.
@@ -125,8 +124,9 @@ Structural domain separation: **durable** events are `session_log.SessionEvent`;
   A sandbox decision with no wired runner degrades to `blocked` (fail-closed, never raw execution).
 ## 14. Cache Advisor (0.9.0, plan P3-1)
 - `CompactionConfig.cache_advisor` exposes `suggest_keep_rounds(messages) -> int`; the compactor takes `max(config.keep_recent_rounds, suggested)` — advice can only reduce compaction aggressiveness (protect prefix-cache stability), never increase it. Advisor failure logs a warning and uses config.
-- **Threshold-triggered compaction (issue #122)**: `CompactionConfig.trigger_ratio` (default None = consumer-invoked, zero behavior change) derives a single auto-trigger policy at `int(context_window * trigger_ratio)` — `trigger_threshold()` returns None while off, `should_auto_compact(tokens)` is the one consult for LLMFunnel/sidecar; ratios outside (0.0, 1.0] raise `ValueError` (loud), buffer-based `should_compact` levels are unchanged. Industry source: Anthropic effective-context-engineering (~80-92% of window).
-- **Post-compaction validation (issue #131)**: optional `CompactionConfig.validator` callable runs after compaction with `(compacted_messages, original_token_count)`; bool or `(bool, verdict)` return. Failure (exception or falsy) logs a warning and emits `compaction_validated` {ok, verdict, level, before_tokens, after_tokens} on the LifecycleBus — observational only, never gates or reverts; unwired validator = zero behavior change (no event).
+- **Threshold-triggered compaction (issue #122)**: `CompactionConfig.trigger_ratio` (default None = consumer-invoked) triggers at `int(context_window * trigger_ratio)`; `trigger_threshold()` returns None while off, `should_auto_compact(tokens)` is the one consult for LLMFunnel/sidecar; ratios outside (0.0, 1.0] raise `ValueError`. Source: Anthropic context-engineering (~80-92% of window).
+- **Post-compaction validation (issue #131)**: optional `CompactionConfig.validator` runs after compaction with `(compacted_messages, original_token_count)`; bool or `(bool, verdict)` return. Failure logs a warning and emits `compaction_validated` {ok, verdict, level, before_tokens, after_tokens} on the LifecycleBus — observational only, never gates or reverts; unwired = no event.
+- **Evolvable summary prompt (issue #190)**: `CompactionConfig.summary_instructions` (default None = canonical prompt byte-for-byte) replaces the instruction sentence of the MLX compaction summary prompt; the refusal-retry reworded prompt is unchanged. Consumers running the evolution loop (section 47) install gated, kept prompts here — evolved prompt text reaches runtime only through this opt-in knob.
 ## 15. Memory Binding (0.9.0, plan P3-2)
 - `MemorySink.store(key, payload, metadata)` / `MemorySource.retrieve(query, limit)`; `MemoryBridge.persist_compaction` and `recall`/`inject_context` (just-in-time, bounded, inserted after the system prefix). Sink/source failures are logged no-ops — memory is an upgrade, never a dependency.
 ## 16. MCP Tool Transports (0.7.0 stdio, 0.10.0 HTTP)
