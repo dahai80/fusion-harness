@@ -16,6 +16,10 @@ from fusion_harness.evolution_memory import (
     EvolutionMemoryError,
     EvolutionRecord,
 )
+from fusion_harness.prompt_evolution import (
+    evolve_prompt,
+    oracle_score,
+)
 from fusion_harness.selection import (
     HoldoutSplit,
     compare,
@@ -384,4 +388,6 @@ __all__ = [
     "HoldoutSplit",
     "compare",
     "compare_paired",
+    "evolve_prompt",
+    "oracle_score",
 ]
