@@ -111,7 +111,6 @@ Structural domain separation: **durable** events are `session_log.SessionEvent`;
 - `evaluate(can_confirm=False)` (non-interactive path) fail-closes an ask-tier outcome into a deny with a retry-sequentially reason.
 - The engine decision carries `tier`/`risk`/`confirmation`; `FunnelOutcome.confirmation` exposes it to consumers.
 ## 13. Sandbox Execution Tiers (0.9.0, plan P3-3)
-
 - `SandboxPolicy.decide(tool, args, risk)` maps the permission engine's risk score/band to a tier: destructive band and score >= threshold route to `sandbox`, explicit `tool_tiers` may map any tool to `blocked`.
 - Fail-closed: `sandbox` tier with no runner wired is denied; `blocked` is denied. Routing happens inside `ToolFunnel.run_tool` between admission and execution — permission decisions themselves are unchanged.
 - **Optional fusion-executor backend (0.29.0, issue #150)**: `FusionExecutorBackend` adapts `fusion_executor.FusionSandboxExecutor` to the SandboxRunner protocol (lazy import — absent package = typed `ExecutorBackendUnavailable`, zero deps on core paths); Git-snapshot rollback via `snapshot()` / `rollback(id)` restores pre-node state. `select_sandbox_runner(preferred, default_runner)` falls back deterministically with a logged warning; other consumers unaffected.
@@ -128,7 +127,6 @@ Structural domain separation: **durable** events are `session_log.SessionEvent`;
 - **Threshold-triggered compaction (issue #122)**: `CompactionConfig.trigger_ratio` (default None = consumer-invoked, zero behavior change) derives a single auto-trigger policy at `int(context_window * trigger_ratio)` — `trigger_threshold()` returns None while off, `should_auto_compact(tokens)` is the one consult for LLMFunnel/sidecar; ratios outside (0.0, 1.0] raise `ValueError` (loud), buffer-based `should_compact` levels are unchanged. Industry source: Anthropic effective-context-engineering (~80-92% of window).
 - **Post-compaction validation (issue #131)**: optional `CompactionConfig.validator` callable runs after compaction with `(compacted_messages, original_token_count)`; bool or `(bool, verdict)` return. Failure (exception or falsy) logs a warning and emits `compaction_validated` {ok, verdict, level, before_tokens, after_tokens} on the LifecycleBus — observational only, never gates or reverts; unwired validator = zero behavior change (no event).
 ## 15. Memory Binding (0.9.0, plan P3-2)
-
 - `MemorySink.store(key, payload, metadata)` / `MemorySource.retrieve(query, limit)`; `MemoryBridge.persist_compaction` and `recall`/`inject_context` (just-in-time, bounded, inserted after the system prefix). Sink/source failures are logged no-ops — memory is an upgrade, never a dependency.
 ## 16. MCP Tool Transports (0.7.0 stdio, 0.10.0 HTTP)
 
@@ -143,7 +141,7 @@ Structural domain separation: **durable** events are `session_log.SessionEvent`;
 - `RiskIntelClient(base_url, ...)` calls fusion-security `POST /api/v1/agent/risk-score` (wire contract: `schemas/agent-risk-score.v1.json` in fusion-security) and pushes the harness's own allow/deny back to `POST /api/v1/agent/decisions` (closed feedback loop).
 - Opt-in: `ToolFunnel(security_intel=...)`. Unwired or unreachable endpoint = exact previous behavior (logged no-op — intel is an upgrade, never a dependency; harness keeps working offline).
 - Hints are **advisory by default** — recorded in the `security_intel` lifecycle event only. `enforce_hints=True` turns an intel `deny` hint into a funnel denial. Harness remains the deny-first executor in all cases; the permission engine's decision is never overridden by intel.
-
+## 19. Spawn Brief Contract + Effort Tiers (0.11.0, issue #26)
 - `SpawnBrief` carries objective / output_format / tool_guidance / boundaries / token_budget / concurrency / depth; `validate_brief()` is a pure function and `brief_from_event()` raises typed `SpawnBriefError` on incomplete payloads — vague briefs are bugs, fail visibly. `depth <= 3` is an orchestration-ladder guard.
 - `EffortTierConfig.resolve(estimated_tool_calls)` is deterministic (no model call): <=3 calls means 1 agent; 3-10 means 2-4 subagents with explicit responsibilities; >10 means 10+ split. Rules are config, not lead-prompt improvisation.
 - **Fan-out ladder (issue #124)**: `validate_brief` hard-errors when `concurrency` exceeds `FANOUT_HARD_MAX` (20, Anthropic multi-agent ladder: 3-5 simple, 10-15 complex); `fanout_warnings(brief)` (called in `SpawnBrief.__post_init__`, logged) flags out-of-band fan-outs with `TOKEN_MULTIPLIER_WARNING` (~15x single-chat tokens, research agents ~4x coding) — the sanctioned 10-15 complex band stays silent.
