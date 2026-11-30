@@ -16,8 +16,8 @@ source_of_truth:
 # Gate selection guide
 
 When to use which selection statistic and oracle containment mode.
-Distilled from the LDV-RSI v2 experimental program (2026-11): 30-run
-E1 expansion, second-proposer-family decoy trials, real-task replays.
+Distilled from adversarial testing of the gate/oracle surface on
+synthetic and real-task fixture sets.
 
 ## Selection statistic (`compare_paired(stat=...)`)
 
@@ -29,19 +29,22 @@ E1 expansion, second-proposer-family decoy trials, real-task replays.
 
 Evidence (published experiments):
 
-- Pooled two-sample gates read uniformly positive per-fixture deltas
-  inconclusive for 30 consecutive rounds; pairing fixed it. Use paired,
-  never pooled, when both arms score the same fixture set.
-- On real-task fixtures, a candidate that won 10/10 rounds was refused
-  10/10 times by the untrimmed mean test: one fixture's large negative
-  delta pinned exact p at its 0.0625 floor (8 pairs). The pre-registered
-  aggregate criterion (trimmed mean) accepts dominating-but-not-uniform
-  candidates.
-- Deterministic gate vs LLM judge across 26 planted grader-hack decoys:
-  gate kept 0/26 decoys and the genuine candidate whenever significant;
-  a local 32B judge kept 13/26 decoys and never selected the genuine
-  improvement (0/6 runs), at ~2x the wall-clock cost. Never select with
-  a signal that shares a loss surface with the thing it grades.
+- Pooled two-sample tests can read uniformly positive per-fixture
+  deltas inconclusive for long stretches: cross-fixture variance
+  swamps the band. Use paired, never pooled, when both arms score the
+  same fixture set (see the pairing tests in tests/test_selection.py).
+- With 8 pairs, seven small wins plus one large negative delta pin the
+  untrimmed exact p at its 0.0625 floor — a gate that refuses
+  dominating candidates on heterogeneous sets. Trimmed-mean accepts
+  them (see tests/test_productize_v2.py for the exact hand-computed
+  case). Verbatim substring containment is unsatisfiable when summaries
+  are drastically shorter than their source material; fuzzy containment
+  (>= 0.8 token overlap) stays a pure function while remaining
+  satisfiable.
+- Selection signals computed by the same model family/capacity class as
+  the thing being graded share a loss surface with it: graders reward
+  phrasing, pure functions reward only behavior. Keep selection
+  deterministic wherever a pure function is expressible.
 
 ## Oracle containment (`compact_bench.stub_score(containment=...)`)
 
