@@ -1,3 +1,18 @@
+---
+doc_id: fusion-harness/gate-selection
+product: fusion-harness
+class: platform
+entry: developer
+doc_type: guide
+title: { zh: "门控选择指南", en: "Gate selection guide" }
+audience: developer
+status: draft
+version: 0.1.0
+updated: 2026-11-30
+owner: "@dahai"
+source_of_truth:
+  - docs/gate-selection.md
+---
 # Gate selection guide
 
 When to use which selection statistic and oracle containment mode.
