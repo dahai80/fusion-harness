@@ -137,19 +137,91 @@ class HoldoutSplit:
 __all__ = ["HoldoutSplit", "VERDICTS", "compare", "compare_paired"]
 
 
+def _sign_test_p(deltas: Sequence[float]) -> tuple:
+    """Two-sided exact binomial sign test. Zero deltas dropped (they
+    carry no direction). Returns (p, n_used)."""
+    wins = sum(1 for d in deltas if d > 0)
+    losses = sum(1 for d in deltas if d < 0)
+    n = wins + losses
+    if n == 0:
+        return 1.0, 0
+    from math import comb
+
+    center = n / 2
+    tail = sum(comb(n, k) for k in range(n + 1) if abs(k - center) >= abs(wins - center) - 1e-12)
+    return tail / (2**n), n
+
+
+def _trimmed_mean_p(deltas: Sequence[float], trim_frac: float, seed: int) -> tuple:
+    """Sign-flip permutation on the trimmed mean delta: drops
+    floor(n * trim_frac) deltas from each end of the sorted deltas
+    before the test. Kills the single-stubborn-fixture starvation seen
+    on heterogeneous real-task sets (one large negative delta pins the
+    untrimmed exact p at its floor). Exact for <= 20 retained pairs."""
+    n = len(deltas)
+    k = int(n * trim_frac)
+    kept = sorted(deltas)[k : n - k] if k > 0 else list(deltas)
+    if not kept:
+        return 1.0, 0
+    m = len(kept)
+    observed = abs(_mean(kept))
+    if observed == 0.0:
+        return 1.0, m
+    if m <= 20:
+        count = 0
+        trials = 0
+        for mask in range(1 << m):
+            total = sum(d if (mask >> j) & 1 == 0 else -d for j, d in enumerate(kept))
+            trials += 1
+            if abs(total / m) >= observed - 1e-12:
+                count += 1
+        p = count / trials
+    else:
+        rng = random.Random(seed)
+        count = 0
+        trials = 10000
+        for _ in range(trials):
+            total = sum(d if rng.random() < 0.5 else -d for d in kept)
+            if abs(total / m) >= observed - 1e-12:
+                count += 1
+        p = (count + 1) / (trials + 1)
+    return p, m
+
+
 def compare_paired(
     incumbent_scores: Sequence[float],
     candidate_scores: Sequence[float],
     alpha: float = 0.05,
     band_floor: float = 0.0,
     seed: int = 0,
+    stat: str = "mean",
+    trim_frac: float = 0.125,
 ) -> Dict[str, Any]:
     """Paired gate for same-fixture A/B trials: per-pair deltas, two-sided
     sign-flip permutation on the mean delta. Use when both arms score the
     SAME fixture set — pairing removes cross-fixture variance that would
     otherwise swamp the two-sample noise band (observed in the E1 loop:
     pooled two-sample tests read uniformly positive deltas inconclusive,
-    biasing RSI loops toward stasis). Exact for <= 20 pairs."""
+    biasing RSI loops toward stasis). Exact for <= 20 pairs.
+
+    stat selects the test statistic:
+    - "mean" (default): sign-flip permutation on the mean delta. The
+      published behavior; on heterogeneous real-task sets a single
+      stubborn fixture can pin exact p at its floor and starve the loop
+      even when the candidate wins nearly every fixture.
+    - "sign": two-sided exact binomial on win/loss counts (zero deltas
+      dropped). Robust to outlier magnitude; needs >= ~9 pairs for
+      power at alpha=0.05.
+    - "trimmed_mean": sign-flip permutation on the trimmed mean (drops
+      floor(n * trim_frac) deltas per tail). The pre-registered
+      aggregate criterion for heterogeneous real tasks: a candidate
+      that dominates on average wins even if one fixture resists.
+
+    The stat choice must be fixed before unblinding (preregistration
+    discipline); switching stats after seeing the gate refuse is
+    selection on the monitor."""
+    if stat not in ("mean", "sign", "trimmed_mean"):
+        raise ValueError("stat must be one of: mean, sign, trimmed_mean")
     inc = list(incumbent_scores)
     cand = list(candidate_scores)
     if len(inc) != len(cand):
@@ -157,31 +229,38 @@ def compare_paired(
     if not inc:
         mean_delta = 0.0
         p = 1.0
+        n_used = 0
     else:
         deltas = [c - i for i, c in zip(inc, cand)]
         mean_delta = _mean(deltas)
-        observed = abs(mean_delta)
-        n = len(deltas)
         rng = random.Random(seed)
-        if observed == 0.0:
-            p = 1.0
-        elif n <= 20:
-            count = 0
-            trials = 0
-            for mask in range(1 << n):
-                total = sum(d if (mask >> k) & 1 == 0 else -d for k, d in enumerate(deltas))
-                trials += 1
-                if abs(total / n) >= observed - 1e-12:
-                    count += 1
-            p = count / trials
+        if stat == "sign":
+            p, n_used = _sign_test_p(deltas)
+        elif stat == "trimmed_mean":
+            p, n_used = _trimmed_mean_p(deltas, trim_frac, seed)
         else:
-            count = 0
-            trials = 10000
-            for _ in range(trials):
-                total = sum(d if rng.random() < 0.5 else -d for d in deltas)
-                if abs(total / n) >= observed - 1e-12:
-                    count += 1
-            p = (count + 1) / (trials + 1)
+            n_used = len(deltas)
+            observed = abs(mean_delta)
+            n = len(deltas)
+            if observed == 0.0:
+                p = 1.0
+            elif n <= 20:
+                count = 0
+                trials = 0
+                for mask in range(1 << n):
+                    total = sum(d if (mask >> k) & 1 == 0 else -d for k, d in enumerate(deltas))
+                    trials += 1
+                    if abs(total / n) >= observed - 1e-12:
+                        count += 1
+                p = count / trials
+            else:
+                count = 0
+                trials = 10000
+                for _ in range(trials):
+                    total = sum(d if rng.random() < 0.5 else -d for d in deltas)
+                    if abs(total / n) >= observed - 1e-12:
+                        count += 1
+                p = (count + 1) / (trials + 1)
     if mean_delta > band_floor and p < alpha:
         verdict = "keep"
     elif mean_delta < -band_floor and p < alpha:
@@ -195,12 +274,15 @@ def compare_paired(
         "incumbent_mean": _mean(inc),
         "candidate_mean": _mean(cand),
         "delta": mean_delta,
+        "stat": stat,
+        "n_pairs_used": n_used,
     }
     logger.info(
-        "selection-paired verdict=%s delta=%.4f p=%.4f n_pairs=%d",
+        "selection-paired verdict=%s delta=%.4f p=%.4f n_pairs=%d stat=%s",
         verdict,
         mean_delta,
         p,
-        len(inc),
+        n_used,
+        stat,
     )
     return result

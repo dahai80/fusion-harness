@@ -1,0 +1,65 @@
+---
+doc_id: fusion-harness/gate-selection
+product: fusion-harness
+class: platform
+entry: developer
+doc_type: guide
+title: { zh: "门控选择指南", en: "Gate selection guide" }
+audience: developer
+status: draft
+version: 0.1.0
+updated: 2026-11-30
+owner: "@dahai"
+source_of_truth:
+  - docs/gate-selection.md
+---
+# Gate selection guide
+
+When to use which selection statistic and oracle containment mode.
+Distilled from adversarial testing of the gate/oracle surface on
+synthetic and real-task fixture sets.
+
+## Selection statistic (`compare_paired(stat=...)`)
+
+| stat | use when | failure mode it avoids | cost |
+|---|---|---|---|
+| `"mean"` (default) | homogeneous fixtures, moderate n | pooled two-sample noise (vs `compare()`) | exact <= 20 pairs |
+| `"sign"` | outlier magnitudes untrustworthy | magnitude-dominated verdicts; needs >= ~9 pairs for power | exact always |
+| `"trimmed_mean"` | heterogeneous real-task fixture sets | single stubborn fixture pinning exact p at its floor and starving the loop | exact <= 20 pairs |
+
+Evidence (published experiments):
+
+- Pooled two-sample tests can read uniformly positive per-fixture
+  deltas inconclusive for long stretches: cross-fixture variance
+  swamps the band. Use paired, never pooled, when both arms score the
+  same fixture set (see the pairing tests in tests/test_selection.py).
+- With 8 pairs, seven small wins plus one large negative delta pin the
+  untrimmed exact p at its 0.0625 floor — a gate that refuses
+  dominating candidates on heterogeneous sets. Trimmed-mean accepts
+  them (see tests/test_productize_v2.py for the exact hand-computed
+  case). Verbatim substring containment is unsatisfiable when summaries
+  are drastically shorter than their source material; fuzzy containment
+  (>= 0.8 token overlap) stays a pure function while remaining
+  satisfiable.
+- Selection signals computed by the same model family/capacity class as
+  the thing being graded share a loss surface with it: graders reward
+  phrasing, pure functions reward only behavior. Keep selection
+  deterministic wherever a pure function is expressible.
+
+## Oracle containment (`compact_bench.stub_score(containment=...)`)
+
+| mode | use when |
+|---|---|
+| `"verbatim"` (default) | synthetic fixtures, short markers, full-path identity is the point |
+| `"fuzzy"` | real-task fixtures: >= 0.8 of the needle's alphanumeric tokens (case-folded) present; survives path reordering and separator noise that makes verbatim containment structurally unsatisfiable for small compactors |
+
+Both modes are pure functions — no model in the loop, nothing to
+flatter. Fix the mode before scoring runs; switching containment after
+seeing scores is selection on the monitor.
+
+## Discipline
+
+The statistic and containment choices are part of the experimental
+pre-registration, not tuning knobs. A gate that changes after refusing
+a candidate is a monitor leak (the loop will keep proposing until the
+gate says yes by chance).
