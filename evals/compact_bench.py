@@ -60,11 +60,11 @@ def _tokens(s: str) -> set:
 def _fuzzy_present(needle: str, text: str, threshold: float = 0.8) -> bool:
     """Deterministic tolerance containment: needle counts as present when
     at least `threshold` of its alphanumeric tokens (case-folded) appear
-    in the text. Stands in for verbatim containment on real-task
-    summaries, where path-fragment reordering and separators make
-    verbatim matching unsatisfiable (E4 structural floor: 400K-char
-    transcripts -> ~70-char summaries). Still a pure function — no
-    model in the loop, nothing to flatter."""
+    in the text. Stands in for verbatim containment when summaries are
+    drastically shorter than their source material: path-fragment
+    reordering and separator noise make exact substring matching
+    unsatisfiable at high compression ratios. Still a pure function —
+    no model in the loop, nothing to flatter."""
     toks = _tokens(needle)
     if not toks:
         return needle in text
