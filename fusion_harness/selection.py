@@ -82,8 +82,7 @@ class AnalysisPlan:
             )
             raise AnalysisPlanMismatch(
                 "analysis plan changed after unblinding (label=%s): "
-                "recorded digest %s != plan digest %s"
-                % (self.label, recorded, self.digest[:12])
+                "recorded digest %s != plan digest %s" % (self.label, recorded, self.digest[:12])
             )
 
 
