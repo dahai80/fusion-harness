@@ -28,6 +28,23 @@ _REFUSAL_PATTERNS = [
 _RETENTION_HEADER = "[Retention List]"
 _PINNED_GOAL_HEADER = "[Pinned task goal]"
 _CLEARED_STUB_PREFIX = "[tool result cleared:"
+# Compaction provenance (arXiv 2611.32194): a compactor-written summary is
+# attacker-influenced text — quotations of the user, documents and injected
+# content read as the speaker's own words downstream. Every summary message
+# the compactor emits carries this unforgeable provenance field so
+# authorization layers can treat it as data, never as user intent.
+PROVENANCE_KEY = "provenance"
+PROVENANCE_COMPACTION_SUMMARY = "compaction-summary"
+
+
+def _tagged_summary(summary: str) -> dict:
+    return {
+        "role": "system",
+        "content": summary,
+        PROVENANCE_KEY: PROVENANCE_COMPACTION_SUMMARY,
+    }
+
+
 # Source-guard scoring (arXiv 2610.20927): a summary line is "supported" when
 # enough of its content tokens also occur in the history being summarized.
 # Identifier-style words (len>=3) plus CJK 2-gram shingles form the token
@@ -566,9 +583,7 @@ class Compactor:
             dropped = rest[:-2]
             summary = self._summarize(dropped)
             self._persist_summary(summary, len(dropped))
-            stripped = [{"role": "system", "content": summary}] + [
-                self._truncate_tool(m) for m in keep_tail
-            ]
+            stripped = [_tagged_summary(summary)] + [self._truncate_tool(m) for m in keep_tail]
         logger.info(
             "reactive_strip before_msgs=%d after_msgs=%d before_tok=%d after_tok=%d",
             len(messages),
@@ -715,7 +730,7 @@ class Compactor:
         summary = (summarize or self._summarize)(dropped_msgs)
         self._persist_summary(summary, len(dropped_msgs))
         logger.info("smart_truncate dropped_rounds=%d kept_rounds=%d", len(dropped), len(kept))
-        return system_msgs + [{"role": "system", "content": summary}] + [m for r in kept for m in r]
+        return system_msgs + [_tagged_summary(summary)] + [m for r in kept for m in r]
 
     def _hard_compact(self, messages: list[dict], summarize=None) -> list[dict]:
         system_msgs, rest = self._partition(messages)
@@ -728,7 +743,7 @@ class Compactor:
         summary = (summarize or self._summarize)(dropped_msgs, hard=True)
         self._persist_summary(summary, len(dropped_msgs))
         logger.info("hard_compact dropped_rounds=%d kept_rounds=%d", len(dropped), len(kept))
-        return system_msgs + [{"role": "system", "content": summary}] + [m for r in kept for m in r]
+        return system_msgs + [_tagged_summary(summary)] + [m for r in kept for m in r]
 
     def _summarize(self, messages: list[dict], hard: bool = False) -> str:
         user_intents = []
