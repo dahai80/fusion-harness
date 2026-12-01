@@ -35,9 +35,7 @@ def _proposer(_incumbent, _failures, _lessons):
 
 def test_default_off_keeps_zero_fixture_in_gate():
     fixtures = [_fixture("fx-%d" % i) for i in range(8)]
-    out = evolve_prompt(
-        BASE, fixtures, _proposer, _score, rounds=1, trials=1, seed=0
-    )
+    out = evolve_prompt(BASE, fixtures, _proposer, _score, rounds=1, trials=1, seed=0)
     assert out["excluded_fixtures"] == []
 
 

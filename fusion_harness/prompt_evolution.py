@@ -104,9 +104,7 @@ def evolve_prompt(
         round_fixtures = list(fixtures)
         if satisfiability_trials > 0:
             satisfiable, zeros = partition_satisfiability(
-                lambda arm, fx: score_fn(
-                    final_prompt if arm == "incumbent" else candidate, fx
-                ),
+                lambda arm, fx: score_fn(final_prompt if arm == "incumbent" else candidate, fx),
                 round_fixtures,
                 trials=satisfiability_trials,
             )
