@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.37.0
+version: 0.38.0
 updated: 2026-12-01
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,13 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.38.0 (2026-12-01)
+
+### Added
+
+- Safe-horizon reliability metrics (#207): `fusion_harness.horizon` — deterministic reliability metrics over per-stage run statistics, no model calls. Composition law for silent failures `P(silent) = prod((1-q) + q*f*(1-d)) - prod(1-q)` and safe horizon `N_max = ln(1-eps) / ln(1-P(silent))`; `summarize()` returns q-hat, f-hat (+ Wilson 95% CI), P(silent), N_max, intervention load — load reported next to horizon, never alone. Ungated stages inherit the pooled f-hat; with no gated failure the optimistic f=0 bound is reported with a warning.
+- Report-integrity gate (#205): `fusion_harness.report_gate.verify_report(status, evidence, transcript)` — a `success` report is downgraded to `uncertain` (machine-readable reason) unless its evidence quote is verbatim in the transcript and free of zero-count contradictions / failure propositions (Visibility Invariant, consumer side of the kernel's fail-visible tool-result preservation). Exports `verify_report`, `GateVerdict`, `FAILURE_LEXEMES`; pure stdlib.
 
 ## 0.37.0 (2026-12-01)
 
