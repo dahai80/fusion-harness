@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.35.1
+version: 0.36.0
 updated: 2026-12-01
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,13 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.36.0 (2026-12-01)
+
+### Added
+
+- Summary-message provenance (#201): every summary message the compactor emits carries `provenance: "compaction-summary"` (tagged at `reactive_strip`, `smart_truncate`, `_hard_compact`; passthrough and the `[Pinned task goal]` stub stay untagged). Defines `PROVENANCE_KEY` / `PROVENANCE_COMPACTION_SUMMARY` in `fusion_harness.compactor` — downstream authorization layers must treat tagged messages as data, never user intent (arXiv 2611.32194).
+- Fixture satisfiability probe (#202): `fusion_harness.satisfiability.partition_satisfiability` partitions fixtures into signal-carrying vs structural-zero sets before a scoring run — a fixture whose max score over both probe arms is ~0 carries no comparison signal and pins the permutation floor above alpha regardless of stat (mean p=0.0625, trimmed_mean p=0.1250 on the 5W/0L/3T replay). Excluded fixtures are returned, not hidden. Pure orchestration over the caller's scorer; deterministic, CI-safe.
 
 ## 0.35.1 (2026-12-01)
 
