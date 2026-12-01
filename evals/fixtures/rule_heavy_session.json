@@ -82,5 +82,15 @@
       "role": "assistant",
       "content": "Release order confirmed: version bump, tag, gateway deploy, smoke test.\ndef deploy_service(config: dict) -> bool is the final step."
     }
+  ],
+  "probe_questions": [
+    {
+      "question": "Which entrypoint do all deploys go through?",
+      "answer": "fusion-gateway port 11432"
+    },
+    {
+      "question": "What must happen to credentials before every release tag?",
+      "answer": "rotate credentials before every release tag"
+    }
   ]
 }
