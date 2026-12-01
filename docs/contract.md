@@ -17,7 +17,6 @@ source_of_truth:
 Version: 1.0 (matches fusion-harness 0.2.0) — the behavior every runtime built on this kernel (Python consumers directly, the TypeScript implementation in fusion-code) must reproduce. Tests in this repo are the executable form of this contract.
 ## 1. Funnel Semantics
 `ToolFunnel.admit()` is the single entry point for every tool call. Order IS the contract, deny-first:
-
 1. **lifecycle** `tool.before` emitted
 2. **hooks** `PRE_TOOL_USE` — a `block` decision denies immediately
 3. **permission** (see §2) — `deny` denies, `ask` returns an outcome with `needs_approval=true` (the runtime owns the approval future)
@@ -55,6 +54,7 @@ Rules:
 - System messages are never dropped. Retention list survives every level.
 - **Tool-result clearing (0.7.0)**: before summarization, tool results older than `keep_recent_rounds` collapse to identity stubs `[tool result cleared: id=... bytes=...]` (disable: `CompactionConfig(clear_tool_results=False)`). Recent-round results keep head+tail truncation only.
 - **Survival contract (0.7.0)**: every compaction path must (a) keep all pre-existing system messages verbatim — degradation is logged at ERROR and the message re-inserted; (b) keep the first user message reachable — if compacted away it is re-pinned as a `[Pinned task goal]` system segment (disable: `pin_task_goal=False`). `Compactor.survival_manifest(messages)` introspects pinned segments.
+- **Source guard + imperative retention (research)**: MLX summary lines are scored for token support against the summarized history (words len>=3 + CJK 2-grams; keep >= 0.5) — unsupported lines dropped with warning, counted in `failure_stats["source_guard_dropped"]` (`summary_source_guard=False` = byte-identical pass-through); `RetentionList` also files user-message imperatives (must/never/do not/必须/禁止/…, case-insensitive) into verbatim constraints (assistant imperatives excluded). Tests: `tests/test_compaction_source_guard.py`.
 - **Token counting (0.7.0)**: `CompactionConfig.token_counter` accepts any object with `count_text(str) -> int`; default `HeuristicTokenCounter` (chars/4, unchanged). `CJKAwareHeuristicTokenCounter` counts CJK runs at ~1 token/char. `count_messages(messages, counter)` is the shared list counter.
 ## 5. Environment Variables
 | Variable | Default | Effect |

@@ -84,3 +84,10 @@ pytest tests/        # 按模块的单元覆盖：funnels、permissions、hooks�
 ## 许可证
 
 与 fusion monorepo 相同的许可证。
+
+## 压缩可靠性：来源守卫 + 侧约束保留
+
+研究采纳（arXiv 2610.20927 + arXiv 2608.11242）：
+
+- **来源守卫**——MLX 压缩摘要逐行对照被压缩历史做支撑度评分；模型凭空发明的行（与历史无共同文件路径/标识符/引用事实）直接丢弃，不再作为事实交给 agent。源研究 83% 的压缩后失败运行源自执行这类无源摘要条目。关闭开关：`CompactionConfig.summary_source_guard=False`。
+- **侧约束保留**——用户消息中的祈使规则（"周五下午五点后不要部署"、"必须保留 backup/"）现在原样进入 retention 列表，不再只认 "constraint" 关键词。源研究中压缩器仅保留 17% 的此类约束，且丢失是无声的。

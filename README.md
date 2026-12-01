@@ -101,3 +101,10 @@ downstream detector for hidden passthrough assumptions.
 ## License
 
 Same license as the fusion monorepo.
+
+## Compaction reliability: source guard + side-constraint retention
+
+Research adoption (arXiv 2610.20927 "Prune the Summary, Not the History" + arXiv 2608.11242 "Lost in Context Compaction"):
+
+- **Source guard** — MLX compaction summaries are scored per line for support against the history being summarized; lines the model invented (no file paths, identifiers or quoted facts in common with history) are dropped instead of being handed to the agent as fact. 83% of failed post-compaction runs in the source study trace to executing such unsourced entries. Opt-out: `CompactionConfig.summary_source_guard=False`.
+- **Side-constraint retention** — user-message imperatives ("do not deploy on Friday", "必须保留 backup/") are now kept verbatim in the retention list, not just lines containing the keyword "constraint". Compactors in the study retained only 17% of such constraints, and the loss was silent.

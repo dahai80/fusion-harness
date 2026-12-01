@@ -28,6 +28,23 @@ _REFUSAL_PATTERNS = [
 _RETENTION_HEADER = "[Retention List]"
 _PINNED_GOAL_HEADER = "[Pinned task goal]"
 _CLEARED_STUB_PREFIX = "[tool result cleared:"
+# Source-guard scoring (arXiv 2610.20927): a summary line is "supported" when
+# enough of its content tokens also occur in the history being summarized.
+# Identifier-style words (len>=3) plus CJK 2-gram shingles form the token
+# space; 0.5 support is generous for grounded paraphrases, while a line the
+# model invented (no paths, no identifiers, no quoted facts) scores near 0.
+_SOURCE_GUARD_MIN_SUPPORT = 0.5
+_SOURCE_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+_SOURCE_CJK_RE = re.compile(r"[一-鿿]+")
+# arXiv 2608.11242 (CONPACT): compactors retain only 17% of user-issued side
+# constraints and the loss is silent. Keyword matching ("constraint") misses
+# imperative phrasing, so user-message imperatives are captured into the
+# verbatim constraints bucket as well. English + Chinese imperative markers.
+_SC_IMPERATIVE_RE = re.compile(
+    r"\b(?:must(?:n'?t| not)?|should(?:n'?t| not)?|never|always|do not|don'?t|"
+    r"cannot|forbidden|required)\b|(?:必须|不要|不得|禁止|永远|一定要|请勿)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -53,6 +70,10 @@ class RetentionList:
                 if re.match(r"^\s*(async def |def |class )\w+", line) or "接口" in line:
                     rl._add(rl.interfaces, line, max_per_section)
                 if "constraint" in line.lower() or "约束" in line:
+                    rl._add(rl.constraints, line, max_per_section)
+                # CONPACT: user imperative rules are side constraints even
+                # without the keyword — keep them verbatim.
+                if m.get("role") == "user" and _SC_IMPERATIVE_RE.search(line):
                     rl._add(rl.constraints, line, max_per_section)
                 if line.startswith("[segment file="):
                     rl._add(rl.constraints, line, max_per_section)
@@ -119,6 +140,12 @@ class CompactionConfig:
     # install a gated, kept prompt here. None (the default) keeps the
     # canonical prompt byte-for-byte — evolution is an opt-in upgrade.
     summary_instructions: str | None = None
+    # arXiv 2610.20927 (SJC): 83% of failed post-compaction runs execute an
+    # action from a summary entry that no environment output supports. When
+    # True (default), LLM summary lines are scored for source support against
+    # the history being summarized and unsupported lines are dropped (counted
+    # in failure_stats["source_guard_dropped"]). False restores pass-through.
+    summary_source_guard: bool = True
 
     def __post_init__(self) -> None:
         if self.trigger_ratio is not None and not 0.0 < self.trigger_ratio <= 1.0:
@@ -257,7 +284,8 @@ class Compactor:
                 )
                 return self._summarize(messages, hard)
             logger.info("compaction summary via local mlx chars=%d", len(content))
-            return "[Compacted prior context]\n" + content
+            guarded = self._source_guard(content, messages)
+            return "[Compacted prior context]\n" + guarded
         except Exception as exc:
             self.failure_stats["fallbacks"] += 1
             self._emit_lifecycle(
@@ -265,6 +293,49 @@ class Compactor:
             )
             logger.warning("mlx compaction summary failed, deterministic fallback: %s", exc)
             return self._summarize(messages, hard)
+
+    @staticmethod
+    def _source_tokens(text: str) -> set:
+        tokens = {t.lower() for t in _SOURCE_WORD_RE.findall(text)}
+        for run in _SOURCE_CJK_RE.findall(text):
+            for i in range(len(run) - 1):
+                tokens.add(run[i : i + 2])
+        return tokens
+
+    def _source_guard(self, content: str, messages: list[dict]) -> str:
+        # arXiv 2610.20927 (SJC), training-free: score every summary line for
+        # support against the history being summarized; drop lines whose
+        # content tokens are mostly absent (the model invented them — the
+        # 83% failure mode is an agent executing an unsourced summary entry).
+        # Grounded paraphrases keep support well above the 0.5 threshold
+        # because file paths, identifiers and quoted facts recur verbatim.
+        if not self.config.summary_source_guard or not content.strip():
+            return content
+        history = " ".join(str(m.get("content") or "") for m in messages if isinstance(m, dict))
+        hist = self._source_tokens(history)
+        kept = []
+        dropped = 0
+        for line in content.splitlines():
+            tokens = self._source_tokens(line)
+            if not tokens:
+                kept.append(line)
+                continue
+            support = len(tokens & hist) / len(tokens)
+            if support >= _SOURCE_GUARD_MIN_SUPPORT:
+                kept.append(line)
+                continue
+            dropped += 1
+            logger.warning(
+                "source-guard dropped summary line (%d tokens unsupported): %s",
+                len(tokens),
+                line.strip()[:120],
+            )
+        if dropped:
+            self.failure_stats["source_guard_dropped"] = (
+                self.failure_stats.get("source_guard_dropped", 0) + dropped
+            )
+            logger.info("source-guard dropped=%d kept=%d", dropped, len(kept))
+        return "\n".join(kept)
 
     def _mlx_chat(self, prompt: str) -> str:
         resp = asyncio.run(
