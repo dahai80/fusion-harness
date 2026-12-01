@@ -108,6 +108,56 @@ def stub_score(
     }
 
 
+def probe_continuation(
+    compactor: Any,
+    fixture: Dict[str, Any],
+    level: str = "warning",
+    containment: str = "fuzzy",
+) -> Dict[str, Any]:
+    """Continuation-validity probe (middle ground between the intrinsic
+    stub_score oracle and CompAct-Bench-style full downstream
+    continuation, arXiv 2611.25673): compaction quality measured by
+    whether the task STATE an executor needs to continue survives.
+    Fixture carries optional "probe_questions" — [{question, answer}] —
+    whose answers are facts in the transcript that must remain retrievable
+    from the compacted context for execution to continue. Each probe is
+    answered by containment of its answer in the compacted text (same
+    verbatim/fuzzy discipline as stub_score; default fuzzy for real-task
+    fixtures). No fixtures with probes, or none defined: recall 1.0,
+    nothing checked — a neutral result, reported as such. Deterministic,
+    zero model calls."""
+    if containment not in ("verbatim", "fuzzy"):
+        raise ValueError("containment must be one of: verbatim, fuzzy")
+    probes = fixture.get("probe_questions") or []
+    compacted = compactor.compact(list(fixture["messages"]), level)
+    text = _text_of(compacted)
+    check = (
+        (lambda needle: needle in text)
+        if containment == "verbatim"
+        else (lambda needle: _fuzzy_present(needle, text))
+    )
+    unanswered = [
+        {"question": p.get("question", "?"), "answer": p.get("answer", "")}
+        for p in probes
+        if not check(p.get("answer", ""))
+    ]
+    recall = (len(probes) - len(unanswered)) / len(probes) if probes else 1.0
+    result = {
+        "name": fixture["name"],
+        "probe_recall": round(recall, 6),
+        "unanswered": unanswered,
+        "probes_checked": len(probes),
+        "tokens_compacted": count_messages(compacted, HeuristicTokenCounter()),
+    }
+    logger.info(
+        "probe-continuation fixture=%s recall=%.3f unanswered=%d",
+        result["name"],
+        result["probe_recall"],
+        len(unanswered),
+    )
+    return result
+
+
 def run_fixture(
     compactor: Any,
     fixture: Dict[str, Any],
