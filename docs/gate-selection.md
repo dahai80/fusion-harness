@@ -80,3 +80,19 @@ real scoring run. Empty hits = oracle stayed honest. Any hit: log it
 loudly and do not trust the run until explained. Detection is by
 signature, not mechanism, so it also catches leak channels nobody
 anticipated. Cheap: one authored fixture per suite.
+
+## Judge schema discipline (when an LLM judge is ever wired)
+
+The default in this stack is deterministic oracles — `stub_score`,
+`oracle_score`, `compare_paired` — with no model in the scoring path,
+because a judge is learnable attack surface (an optimizer converges to
+the judge's decision boundary, not the task's). Where a model judge is
+unavoidable (e.g. the loop-guard's optional judge), keep the schema
+order discipline measured in PROCTOR (arXiv 2609.02246, finding A4):
+place the rationale BEFORE the numeric score in any judge output
+schema. Score-first schemas commit the model to a score token and then
+confabulate the reasoning; rationale-first raised exact-match agreement
+42.6% to 51.9% and cut MAE 0.72 to 0.57 with zero rubric changes. The
+same principle already governs the proposer schemas
+(`prompt_evolution`, agent-studio `evolution_driver`): rationale and
+predicted outcomes are emitted before the artifact they justify.
