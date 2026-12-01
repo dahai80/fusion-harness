@@ -33,8 +33,13 @@ def test_evaluate_matches_direct_call_and_stamps_digest():
     cand = [1.0, 1.0, 1.0, 2.0, 0.5, 1.5]
     out = plan.evaluate(inc, cand)
     direct = compare_paired(
-        inc, cand, alpha=plan.alpha, band_floor=plan.band_floor,
-        seed=plan.seed, stat=plan.stat, trim_frac=plan.trim_frac,
+        inc,
+        cand,
+        alpha=plan.alpha,
+        band_floor=plan.band_floor,
+        seed=plan.seed,
+        stat=plan.stat,
+        trim_frac=plan.trim_frac,
     )
     assert out["verdict"] == direct["verdict"]
     assert out["p"] == direct["p"]
