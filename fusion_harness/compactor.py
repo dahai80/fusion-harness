@@ -43,6 +43,8 @@ def _tagged_summary(summary: str) -> dict:
         "content": summary,
         PROVENANCE_KEY: PROVENANCE_COMPACTION_SUMMARY,
     }
+
+
 # Source-guard scoring (arXiv 2610.20927): a summary line is "supported" when
 # enough of its content tokens also occur in the history being summarized.
 # Identifier-style words (len>=3) plus CJK 2-gram shingles form the token
@@ -581,9 +583,7 @@ class Compactor:
             dropped = rest[:-2]
             summary = self._summarize(dropped)
             self._persist_summary(summary, len(dropped))
-            stripped = [_tagged_summary(summary)] + [
-                self._truncate_tool(m) for m in keep_tail
-            ]
+            stripped = [_tagged_summary(summary)] + [self._truncate_tool(m) for m in keep_tail]
         logger.info(
             "reactive_strip before_msgs=%d after_msgs=%d before_tok=%d after_tok=%d",
             len(messages),

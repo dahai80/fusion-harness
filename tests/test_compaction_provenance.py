@@ -30,9 +30,7 @@ def test_summary_messages_carry_provenance():
         *["round %d " % i + "x" * 20000 for i in range(8)]
     )
     out = c.compact(messages)
-    summaries = [
-        m for m in out if m.get(PROVENANCE_KEY) == PROVENANCE_COMPACTION_SUMMARY
-    ]
+    summaries = [m for m in out if m.get(PROVENANCE_KEY) == PROVENANCE_COMPACTION_SUMMARY]
     assert summaries, "no provenance-tagged summary message in compacted output"
     for m in summaries:
         assert m["role"] == "system"
@@ -47,9 +45,7 @@ def test_plain_messages_not_tagged():
 
 def test_pinned_goal_stub_is_not_summary_tagged():
     c = _make_compactor()
-    messages = _user_msgs(
-        *["Pay the rent to account A. " + "y" * 20000 for _ in range(8)]
-    )
+    messages = _user_msgs(*["Pay the rent to account A. " + "y" * 20000 for _ in range(8)])
     out = c.compact(messages)
     passthrough = [
         m
