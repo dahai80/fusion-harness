@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.35.0
+version: 0.35.1
 updated: 2026-12-01
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,14 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.35.1 (2026-12-01)
+
+### Changed
+
+- Code-quality gates (#197): `ruff format --check .` added to CI next to `ruff check .`; 13 drifted files reformatted (format-only); `.pre-commit-config.yaml` runs ruff check --fix + format at commit time.
+- Docs validation (#198) runs on every pull request — the `paths` filter previously skipped non-markdown PRs, leaving them permanently BLOCKED on the required `validate` check.
+- Gate-selection guide caveat (#199): trimming (and any aggregate stat) corrects outlier magnitude, not tie mass — oracle satisfiability (e.g. fuzzy containment) is upstream of stat choice.
 
 ## 0.35.0 (2026-12-01)
 
