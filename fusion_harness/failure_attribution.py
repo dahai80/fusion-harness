@@ -234,9 +234,7 @@ class FailureAnalyzer:
         }
 
     @staticmethod
-    def _handoff_candidates(
-        recs: List[Any], candidates: List[_Candidate]
-    ) -> List[Dict[str, Any]]:
+    def _handoff_candidates(recs: List[Any], candidates: List[_Candidate]) -> List[Dict[str, Any]]:
         """Issue #132: edge-level (handoff) failure candidates. For each
         consecutive record pair whose node changes, a failure candidate
         landing within HANDOFF_WINDOW steps after the switch marks the

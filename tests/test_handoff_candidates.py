@@ -45,7 +45,10 @@ class TestHandoffCandidates:
 
     def test_failure_beyond_window_ignored(self):
         gap = HANDOFF_WINDOW + 1
-        recs = [_Rec("r1", i, "tool_call", "a", payload={"tool": "t", "args": "x"}) for i in range(1, gap)]
+        recs = [
+            _Rec("r1", i, "tool_call", "a", payload={"tool": "t", "args": "x"})
+            for i in range(1, gap)
+        ]
         recs += [
             _Rec("r1", gap, "tool_call", "b", payload={"tool": "u", "args": "y"}),
             _Rec("r1", gap + 1, "error", "b", payload={"error": "boom"}),
@@ -54,7 +57,10 @@ class TestHandoffCandidates:
         cands = _analysis(recs)["handoff_candidates"]
         assert len(cands) == 1
         # now push the error beyond the window with neutral b-steps
-        recs2 = [_Rec("r1", i, "tool_call", "a", payload={"tool": "t", "args": "x"}) for i in range(1, gap)]
+        recs2 = [
+            _Rec("r1", i, "tool_call", "a", payload={"tool": "t", "args": "x"})
+            for i in range(1, gap)
+        ]
         recs2 += [_Rec("r1", gap, "tool_call", "b", payload={"tool": "u", "args": "y"})]
         recs2 += [
             _Rec("r1", gap + k, "tool_call", "b", payload={"tool": "v", "args": "z%d" % k})

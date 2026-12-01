@@ -68,9 +68,7 @@ class EvolutionMemory:
     after a verdict, summaries group per component, rollback records
     stay as lessons (what failed and why is as valuable as what worked)."""
 
-    def __init__(
-        self, path: Optional[str] = None, clock: Optional[Any] = None
-    ) -> None:
+    def __init__(self, path: Optional[str] = None, clock: Optional[Any] = None) -> None:
         self.path = path
         self._clock = clock or time.time
         self._records: List[EvolutionRecord] = []

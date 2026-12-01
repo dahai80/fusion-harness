@@ -102,12 +102,20 @@ def test_suite_aggregates_failures():
 
 
 def test_gate_raises_with_case_name():
-    report = {"cases": [{"name": "boom", "passed": False, "missed": ["x"], "leaked": []}], "failed": ["boom"], "passed": False}
+    report = {
+        "cases": [{"name": "boom", "passed": False, "missed": ["x"], "leaked": []}],
+        "failed": ["boom"],
+        "passed": False,
+    }
     with pytest.raises(EvalGateError) as exc:
         assert_evolution_gate(report)
     assert "boom" in str(exc.value)
 
 
 def test_gate_silent_on_green_report():
-    report = {"cases": [{"name": "ok", "passed": True, "missed": [], "leaked": []}], "failed": [], "passed": True}
+    report = {
+        "cases": [{"name": "ok", "passed": True, "missed": [], "leaked": []}],
+        "failed": [],
+        "passed": True,
+    }
     assert_evolution_gate(report)

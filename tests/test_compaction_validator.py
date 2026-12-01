@@ -18,7 +18,9 @@ def _bus():
 
 
 def _msgs(n=20):
-    return [{"role": "user" if i % 2 == 0 else "assistant", "content": "msg %d" % i} for i in range(n)]
+    return [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": "msg %d" % i} for i in range(n)
+    ]
 
 
 class TestCompactionValidator:

@@ -93,7 +93,9 @@ def test_tool_admit_low_risk_auto_allows(harness):
 def test_tool_admit_allow_tool_passes(harness):
     _rpc(harness, "reset", {"allow_tools": ["read_file"]}, id=9)
     _hello(harness, id=10)
-    resp = _rpc(harness, "tool_admit", {"tool_name": "read_file", "args": {"path": "/tmp/a"}}, id=11)
+    resp = _rpc(
+        harness, "tool_admit", {"tool_name": "read_file", "args": {"path": "/tmp/a"}}, id=11
+    )
     assert resp["result"]["allowed"] is True
     assert resp["result"]["needs_approval"] is False
 
@@ -111,7 +113,9 @@ def test_resolve_approve_grants_and_rechecks(harness):
     assert ok["result"]["allowed"] is True
     assert ok["result"]["granted_tool"] == "shell_exec"
     # session grant: same tool no longer asks
-    again = _rpc(harness, "tool_admit", {"tool_name": "shell_exec", "args": {"command": "ls"}}, id=4)
+    again = _rpc(
+        harness, "tool_admit", {"tool_name": "shell_exec", "args": {"command": "ls"}}, id=4
+    )
     assert again["result"]["allowed"] is True
     assert again["result"]["needs_approval"] is False
 

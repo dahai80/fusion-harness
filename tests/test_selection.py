@@ -50,7 +50,14 @@ def test_small_effect_within_noise_band_inconclusive():
 
 def test_report_fields_present():
     result = compare([0.5, 0.6], [0.7, 0.8], seed=7)
-    assert set(result) >= {"verdict", "p", "noise_band", "incumbent_mean", "candidate_mean", "delta"}
+    assert set(result) >= {
+        "verdict",
+        "p",
+        "noise_band",
+        "incumbent_mean",
+        "candidate_mean",
+        "delta",
+    }
 
 
 def test_deterministic_given_seed():
