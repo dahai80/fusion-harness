@@ -24,4 +24,5 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[test]" ruff
       - run: ruff check .
+      - run: ruff format --check .
       - run: pytest tests/ -q

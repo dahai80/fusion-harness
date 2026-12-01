@@ -130,9 +130,7 @@ def run_vectors(harness=None, extra_vectors=None, harness_factory=None) -> list:
         name = vec.get("name", "?")
         h = harness_factory() if harness_factory is not None else (harness or Harnessd())
         if vec.get("handshake", True):
-            hs = h.handle_sync(
-                {"id": 0, "method": "hello", "params": {"protocol_version": 1}}
-            )
+            hs = h.handle_sync({"id": 0, "method": "hello", "params": {"protocol_version": 1}})
             if "error" in hs:
                 failures.append("%s: handshake failed: %s" % (name, hs["error"]))
                 continue

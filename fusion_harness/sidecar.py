@@ -33,7 +33,15 @@ logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = 1
 KERNEL_METHODS = [
-    "ping", "hello", "pre_llm", "post_llm", "tool_admit", "resolve", "meter", "reset", "report",
+    "ping",
+    "hello",
+    "pre_llm",
+    "post_llm",
+    "tool_admit",
+    "resolve",
+    "meter",
+    "reset",
+    "report",
 ]
 FEATURES = ["approvals", "meter", "compaction", "events", "observability"]
 ERROR_CODES = ["protocol", "state", "budget", "permission", "internal"]
@@ -196,7 +204,8 @@ class Harnessd:
     async def _pre_llm(self, req: dict) -> dict:
         p = req.get("params") or {}
         self._state.observer.record(
-            "llm_before", str(p.get("node_label", "")),
+            "llm_before",
+            str(p.get("node_label", "")),
             {"model": p.get("model", ""), "messages": len(p.get("messages") or [])},
             run_id=str(p.get("graph_id", "")) or None,
         )
@@ -225,8 +234,12 @@ class Harnessd:
         finish_reason = str(p.get("finish_reason", ""))
         if parse_error or finish_reason in ("length", "max_output_tokens", "truncated"):
             self._state.observer.record(
-                "error", str(p.get("node_label", "")),
-                {"kind": "parse_error" if parse_error else "truncation", "finish_reason": finish_reason},
+                "error",
+                str(p.get("node_label", "")),
+                {
+                    "kind": "parse_error" if parse_error else "truncation",
+                    "finish_reason": finish_reason,
+                },
                 run_id=str(p.get("graph_id", "")) or None,
             )
         self._state.llm_funnel.post_llm(
@@ -257,15 +270,20 @@ class Harnessd:
         result = outcome.to_dict()
         tool_name = str(p.get("tool_name", ""))
         self._state.observer.record(
-            "tool_call", str(p.get("node_label", "")),
-            {"tool": tool_name, "allowed": outcome.allowed,
-             "needs_approval": outcome.needs_approval},
+            "tool_call",
+            str(p.get("node_label", "")),
+            {
+                "tool": tool_name,
+                "allowed": outcome.allowed,
+                "needs_approval": outcome.needs_approval,
+            },
             args=p.get("args") or {},
             run_id=str(p.get("graph_id", "")) or None,
         )
         if not outcome.allowed and not outcome.needs_approval:
             self._state.observer.record(
-                "error", str(p.get("node_label", "")),
+                "error",
+                str(p.get("node_label", "")),
                 {"kind": "tool_denied", "tool": tool_name, "reason": outcome.reason},
                 run_id=str(p.get("graph_id", "")) or None,
             )
@@ -402,7 +420,9 @@ def _emit_event(fout, on_event, ev) -> None:
 def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(prog="harnessd")
     parser.add_argument("--version", action="store_true", help="print protocol version and exit")
-    parser.add_argument("--conformance", action="store_true", help="run self-check vectors and exit")
+    parser.add_argument(
+        "--conformance", action="store_true", help="run self-check vectors and exit"
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(
         level=logging.INFO, stream=sys.stderr, format="%(levelname)s %(name)s %(message)s"
