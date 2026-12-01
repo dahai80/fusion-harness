@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.36.0
+version: 0.37.0
 updated: 2026-12-01
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.37.0 (2026-12-01)
+
+### Added
+
+- Enforceable preregistration lock (#204): `fusion_harness.selection.AnalysisPlan` — frozen dataclass (`alpha`/`band_floor`/`stat`/`trim_frac`/`seed`) with a sha256 digest over canonical fields; `evaluate()` runs `compare_paired` under the plan and stamps `plan_digest` into the verdict; `require_digest()` verifies any recorded verdict later (mismatch raises `AnalysisPlanMismatch`). Turns the documented fix-stat-before-scoring discipline into a mechanical check (arXiv 2611.39123: Lock Before Reveal).
 
 ## 0.36.0 (2026-12-01)
 
