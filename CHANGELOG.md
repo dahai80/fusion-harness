@@ -7,14 +7,25 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.34.0
-updated: 2026-11-30
+version: 0.35.0
+updated: 2026-12-01
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.35.0 (2026-12-01)
+
+### Added
+
+- Selection gate statistics (#193): `compare_paired(stat=...)` gains `sign` (two-sided exact binomial on win/loss counts) and `trimmed_mean` (tail-trimmed permutation, default `trim_frac=0.125`) alongside the default `mean`; oracle `stub_score(containment=...)` gains `fuzzy` mode (>= 0.8 of the needle's case-folded alphanumeric tokens present). Defaults unchanged; the statistic and containment choices are pre-experiment surface, documented in `docs/gate-selection.md`.
+- Compaction reliability (#195): source guard scores each MLX summary line for token support against the history being summarized (identifier words len>=3 + CJK 2-gram shingles; keep >= 0.5) — unsupported lines are dropped with a warning and counted in `failure_stats["source_guard_dropped"]`; `CompactionConfig.summary_source_guard=False` restores byte-identical pass-through. `RetentionList` also files user-message imperatives (must/never/do not/必须/不要/禁止/…, case-insensitive) into the verbatim constraints bucket; assistant imperatives are excluded. See `docs/contract.md` #4.
+
+### Changed
+
+- Docstring wording neutralized to repro-driven phrasing in `evals/compact_bench.py` and `tests/test_productize_v2.py` (#194); no behavior change.
 
 ## 0.34.0 (2026-11-30)
 
