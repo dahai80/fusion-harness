@@ -1,8 +1,7 @@
 """Productize-v2 tests: aggregate gate stats + fuzzy containment oracle.
 
-Derived from rsi-research v2 verdicts (E4b gate starvation on real
-tasks; E4 verbatim-oracle structural floor). All expected p values
-hand-computed.
+All expected p values hand-computed (exact binomial tails, small
+permutation masks).
 """
 
 import sys
@@ -53,7 +52,7 @@ def test_sign_stat_rollback_direction():
 
 
 def test_trimmed_mean_stat_drops_single_outlier_keeps():
-    """E4b replay shape: 7 small wins + 1 large stubborn loss, n=8.
+    """Single-outlier shape: 7 small wins + 1 large stubborn loss, n=8.
     Plain mean test pins at its floor and refuses; trim_frac=0.125
     drops the outlier (and the max win) and keeps."""
     from fusion_harness.selection import compare_paired
