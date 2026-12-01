@@ -20,6 +20,7 @@ from fusion_harness.prompt_evolution import (
     evolve_prompt,
     oracle_score,
 )
+from fusion_harness.scoring import stub_score
 from fusion_harness.selection import (
     HoldoutSplit,
     compare,
@@ -398,6 +399,7 @@ __all__ = [
     "EvolutionMemoryError",
     "EvolutionRecord",
     "HoldoutSplit",
+    "stub_score",
     "compare",
     "compare_paired",
     "evolve_prompt",

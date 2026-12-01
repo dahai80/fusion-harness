@@ -49,7 +49,7 @@ def oracle_score(messages: List[Dict[str, Any]], fixture: Dict[str, Any]) -> flo
     """Continuous deterministic score: task-marker recall + pinned-rule
     recall, each 0..1. Same continuous oracle E1's v4 amendment adopted
     after binary scoring quantization masked real deltas."""
-    from compact_bench import stub_score
+    from fusion_harness.scoring import stub_score
 
     score = stub_score(messages, fixture)
     total_markers = len(score["missing_markers"]) + (
@@ -68,7 +68,7 @@ def default_failures(
     protocol amendment v4.3): missing-item lists alone starve a weak
     proposer — pair them with verbatim failure evidence where possible
     (caller-supplied compact_fn makes the actual output available)."""
-    from compact_bench import stub_score
+    from fusion_harness.scoring import stub_score
 
     failures: List[str] = []
     for fixture in fixtures:
