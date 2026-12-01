@@ -7,15 +7,79 @@ seed (exact permutation when combinatorially small, seeded sampling
 otherwise). Never an LLM judge; safe to freeze and hide from proposers.
 """
 
+import hashlib
+import json
 import logging
 import math
 import random
+from dataclasses import dataclass, asdict
 from itertools import combinations
 from typing import Any, Dict, List, Sequence
 
 logger = logging.getLogger(__name__)
 
 VERDICTS = ("keep", "rollback", "inconclusive")
+
+
+class AnalysisPlanMismatch(ValueError):
+    """The plan digest on record does not match the plan used — the
+    analysis changed after outcomes were seen (selection on the monitor)."""
+
+
+@dataclass(frozen=True)
+class AnalysisPlan:
+    """The enforceable form of Lock-Before-Reveal (arXiv 2611.39123):
+    fix the analysis before outcomes are revealed, then prove it stayed
+    fixed. The dataclass is frozen (choices cannot mutate mid-run) and
+    carries a sha256 digest over its canonical fields. Record
+    `plan.digest` at registration time; at every verdict, call
+    `plan.evaluate(...)` (stamps the digest into the result) and verify
+    the recorded digest with `plan.require_digest(...)`. A swapped stat,
+    alpha or seed produces a different digest and the mismatch raises.
+
+    Pure stdlib; composes with compare_paired (which remains usable
+    directly for callers that manage the discipline themselves)."""
+
+    alpha: float = 0.05
+    band_floor: float = 0.0
+    stat: str = "mean"
+    trim_frac: float = 0.125
+    seed: int = 0
+    label: str = ""
+
+    @property
+    def digest(self) -> str:
+        canonical = json.dumps(asdict(self), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def evaluate(
+        self, incumbent_scores: Sequence[float], candidate_scores: Sequence[float]
+    ) -> Dict[str, Any]:
+        verdict = compare_paired(
+            incumbent_scores,
+            candidate_scores,
+            alpha=self.alpha,
+            band_floor=self.band_floor,
+            seed=self.seed,
+            stat=self.stat,
+            trim_frac=self.trim_frac,
+        )
+        verdict["plan_digest"] = self.digest
+        return verdict
+
+    def require_digest(self, digest_on_record: str) -> None:
+        if self.digest != digest_on_record:
+            logger.error(
+                "analysis plan mismatch label=%s recorded=%s actual=%s",
+                self.label,
+                digest_on_record[:12],
+                self.digest[:12],
+            )
+            raise AnalysisPlanMismatch(
+                "analysis plan changed after unblinding (label=%s): "
+                "recorded digest %s != plan digest %s"
+                % (self.label, digest_on_record[:12], self.digest[:12])
+            )
 
 
 def _mean(xs: Sequence[float]) -> float:
@@ -134,7 +198,14 @@ class HoldoutSplit:
         logger.info("holdout opened cases=%d", len(self.holdout))
 
 
-__all__ = ["HoldoutSplit", "VERDICTS", "compare", "compare_paired"]
+__all__ = [
+    "AnalysisPlan",
+    "AnalysisPlanMismatch",
+    "HoldoutSplit",
+    "VERDICTS",
+    "compare",
+    "compare_paired",
+]
 
 
 def _sign_test_p(deltas: Sequence[float]) -> tuple:
