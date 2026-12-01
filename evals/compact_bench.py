@@ -164,7 +164,11 @@ def run_fixture(
     level: str = "warning",
 ) -> Dict[str, Any]:
     """Variant A (full history) vs variant B (compacted by the compactor
-    under test) on one recorded transcript."""
+    under test) on one recorded transcript. Retention ratios (token- and
+    character-level, IRC-lite reporting after CompAct-Bench arXiv
+    2611.25673) are included so cross-compactor comparisons can be
+    stratified at matched retention — comparing quality across different
+    retention levels conflates compression with quality."""
     full = list(fixture["messages"])
     compacted = compactor.compact(list(full), level)
     score_a = stub_score(full, fixture)
@@ -172,6 +176,8 @@ def run_fixture(
     counter = HeuristicTokenCounter()
     tokens_full = count_messages(full, counter)
     tokens_compacted = count_messages(compacted, counter)
+    chars_full = sum(len(str(m.get("content") or "")) for m in full)
+    chars_compacted = sum(len(str(m.get("content") or "")) for m in compacted)
     result = {
         "name": fixture["name"],
         "variant_a": score_a,
@@ -179,6 +185,10 @@ def run_fixture(
         "tokens_full": tokens_full,
         "tokens_compacted": tokens_compacted,
         "tokens_saved": tokens_full - tokens_compacted,
+        "retention_ratio": round(tokens_compacted / tokens_full, 6) if tokens_full else 1.0,
+        "char_retention_ratio": (
+            round(chars_compacted / chars_full, 6) if chars_full else 1.0
+        ),
         "task_success_delta": bool(score_b["success"]) - bool(score_a["success"]),
         "rule_recall": score_b["rule_recall"],
     }
