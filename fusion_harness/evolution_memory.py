@@ -3,10 +3,12 @@ harness-level recursive self-improvement (arXiv 2611.18856).
 
 Every self-modification lands as one structured record: rationale,
 predicted outcomes, observed outcomes, and the evaluation context the
-verdict was made in. Records are append-only after a keep/rollback
-verdict (the gate), persist as JSONL (corrupt lines skipped loudly),
-and summarize_for() renders the decisive lessons for the next optimizer
-round — grouped per component, never padding across components.
+verdict was made in. Records are append-only after a keep/rollback/
+inconclusive verdict (the gate), persist as JSONL (corrupt lines
+skipped loudly), and summarize_for() renders the decisive lessons for
+the next optimizer round — grouped per component, never padding across
+components. Inconclusive means the gate refused (unproven), not that
+the change regressed — never collapse it into rollback.
 
 Privacy rule: records carry metric deltas and dataset NAMES only —
 never prompts, completions, or dataset content. Zero model calls.
@@ -21,7 +23,7 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-VERDICTS = ("keep", "rollback")
+VERDICTS = ("keep", "rollback", "inconclusive")
 
 
 class EvolutionMemoryError(ValueError):
@@ -55,7 +57,7 @@ class EvolutionRecord:
             raise EvolutionMemoryError("observed outcomes required")
         if self.verdict not in VERDICTS:
             raise EvolutionMemoryError(
-                "verdict must be decided (keep|rollback), got %r" % (self.verdict,)
+                "verdict must be one of %s, got %r" % (", ".join(VERDICTS), self.verdict)
             )
         self.ts = self.ts or _now_ms()
 

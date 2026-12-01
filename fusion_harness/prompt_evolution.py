@@ -114,7 +114,7 @@ def evolve_prompt(
                             verdict["verdict"],
                         )
                     ],
-                    verdict="keep" if kept else "rollback",
+                    verdict=verdict["verdict"],
                     eval_context={"round": r + 1, "trials": trials, "fixtures": len(fixtures)},
                     provenance="fusion-harness/prompt_evolution",
                 )

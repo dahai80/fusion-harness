@@ -53,6 +53,14 @@ def test_require_digest_accepts_match_and_rejects_swap():
         plan.require_digest("0" * 64)
 
 
+def test_require_digest_rejects_missing_record():
+    # None/empty means the caller never recorded a digest — that is a
+    # mismatch (designed fail-loud), not a TypeError.
+    plan = AnalysisPlan(stat="mean", label="round-batch-2")
+    with pytest.raises(AnalysisPlanMismatch, match="round-batch-2"):
+        plan.require_digest(None)
+
+
 def test_swapped_stat_produces_different_digest():
     plan = AnalysisPlan(stat="mean", trim_frac=0.125)
     swapped = AnalysisPlan(stat="trimmed_mean", trim_frac=0.125)
