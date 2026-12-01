@@ -2,10 +2,6 @@ name: docs
 
 on:
   pull_request:
-    paths:
-      - "**.md"
-      - "ci/validate_docs.py"
-      - ".github/workflows/docs.yml"
 
 concurrency:
   group: docs-${{ github.ref }}
