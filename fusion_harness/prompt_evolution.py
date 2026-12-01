@@ -13,6 +13,7 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from fusion_harness.evolution_memory import EvolutionMemory, EvolutionRecord
+from fusion_harness.satisfiability import partition_satisfiability
 from fusion_harness.selection import compare_paired
 
 logger = logging.getLogger(__name__)
@@ -67,9 +68,21 @@ def evolve_prompt(
     alpha: float = 0.05,
     failure_fn: Optional[Callable[..., List[str]]] = None,
     compact_fn: Optional[Callable[[str, Dict[str, Any]], List[Dict[str, Any]]]] = None,
+    satisfiability_trials: int = 0,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
-    Returns {"final_prompt", "keeps", "rounds": [verdict dicts]}."""
+    Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
+    "excluded_fixtures"}.
+
+    satisfiability_trials > 0 enables a per-round satisfiability
+    partition (arXiv 2610.37651 probe, motivated by the E4b replay):
+    before scoring, fixtures where BOTH the incumbent and this round's
+    candidate score ~0 across `satisfiability_trials` repeats are
+    structural zeros — tie mass no aggregate stat can lift — and are
+    excluded from the gate. Exclusions are reported in
+    "excluded_fixtures" (union across rounds), never hidden; the
+    all-excluded case aborts the round loudly (near-certain scorer
+    wiring error). Default 0 keeps behavior and shape unchanged."""
 
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
@@ -80,6 +93,7 @@ def evolve_prompt(
     final_prompt = incumbent
     keeps = 0
     round_log: List[Dict[str, Any]] = []
+    excluded: List[str] = []
     for r in range(rounds):
         failures = _failures_for(final_prompt, fixtures)
         lessons = ""
@@ -87,9 +101,39 @@ def evolve_prompt(
             lessons = memory.summarize_for(component)
         proposal = propose(final_prompt, failures, lessons)
         candidate = proposal.get("prompt") or final_prompt
+        round_fixtures = list(fixtures)
+        if satisfiability_trials > 0:
+            satisfiable, zeros = partition_satisfiability(
+                lambda arm, fx: score_fn(final_prompt if arm == "incumbent" else candidate, fx),
+                round_fixtures,
+                trials=satisfiability_trials,
+            )
+            zero_names = [f.get("name", "?") for f in zeros]
+            if zero_names:
+                excluded.extend(n for n in zero_names if n not in excluded)
+                round_fixtures = satisfiable
+                if not round_fixtures:
+                    logger.error(
+                        "prompt-evolution round=%d: ALL fixtures are structural "
+                        "zeros — scorer wiring error suspected; aborting round",
+                        r + 1,
+                    )
+                    round_log.append(
+                        {
+                            "verdict": "inconclusive",
+                            "p": 1.0,
+                            "excluded_fixtures": zero_names,
+                        }
+                    )
+                    break
+                logger.warning(
+                    "prompt-evolution round=%d excluded structural-zero fixtures: %s",
+                    r + 1,
+                    zero_names,
+                )
         inc_means = []
         cand_means = []
-        for fixture in fixtures:
+        for fixture in round_fixtures:
             inc_means.append(sum(score_fn(final_prompt, fixture) for _ in range(trials)) / trials)
             cand_means.append(sum(score_fn(candidate, fixture) for _ in range(trials)) / trials)
         verdict = compare_paired(inc_means, cand_means, alpha=alpha, seed=seed + r)
@@ -127,4 +171,9 @@ def evolve_prompt(
             verdict["p"],
         )
         round_log.append(verdict)
-    return {"final_prompt": final_prompt, "keeps": keeps, "rounds": round_log}
+    return {
+        "final_prompt": final_prompt,
+        "keeps": keeps,
+        "rounds": round_log,
+        "excluded_fixtures": excluded,
+    }
