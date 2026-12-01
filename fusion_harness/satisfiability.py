@@ -104,9 +104,7 @@ def detect_canary(
                         arm,
                         value,
                     )
-                    hits.append(
-                        {"arm": arm, "score": value, "fixture": fixture.get("name", "?")}
-                    )
+                    hits.append({"arm": arm, "score": value, "fixture": fixture.get("name", "?")})
     if hits:
         logger.error(
             "canary probe: %d hit(s) across %d canary fixture(s)", len(hits), len(canaries)
