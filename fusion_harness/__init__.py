@@ -402,7 +402,6 @@ __all__ = [
     "compare_paired",
     "evolve_prompt",
     "oracle_score",
-<<<<<<< HEAD
     "StageStats",
     "estimate_params",
     "predicted_silent",
@@ -410,9 +409,7 @@ __all__ = [
     "intervention_load",
     "summarize",
     "wilson_ci",
-=======
     "FAILURE_LEXEMES",
     "GateVerdict",
     "verify_report",
->>>>>>> e6f8806 (feat(report-gate): deterministic report-integrity gate (Visibility Invariant))
 ]

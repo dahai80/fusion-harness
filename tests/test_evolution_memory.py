@@ -39,6 +39,14 @@ def test_append_requires_verdict():
         raise AssertionError("append without verdict must raise")
 
 
+def test_inconclusive_verdict_accepted():
+    mem = EvolutionMemory()
+    mem.append(_rec(verdict="inconclusive"))
+    assert mem.counts()["inconclusive"] == 1
+    summary = mem.summarize_for("prompt:summarizer")
+    assert "inconclusive" in summary
+
+
 def test_append_requires_rationale_and_component():
     mem = EvolutionMemory()
     for drop in ("rationale", "component"):

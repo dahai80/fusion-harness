@@ -36,6 +36,10 @@ class AnalysisPlan:
     `plan.evaluate(...)` (stamps the digest into the result) and verify
     the recorded digest with `plan.require_digest(...)`. A swapped stat,
     alpha or seed produces a different digest and the mismatch raises.
+    The digest covers every field including `label` and `trim_frac`
+    (even when unused by the chosen stat): reconstructing the same
+    analysis under a different label is treated as a mismatch by
+    design — a plan is identified by its full record.
 
     Pure stdlib; composes with compare_paired (which remains usable
     directly for callers that manage the discipline themselves)."""
@@ -68,17 +72,18 @@ class AnalysisPlan:
         return verdict
 
     def require_digest(self, digest_on_record: str) -> None:
-        if self.digest != digest_on_record:
+        if not digest_on_record or self.digest != digest_on_record:
+            recorded = (digest_on_record or "<not recorded>")[:12]
             logger.error(
                 "analysis plan mismatch label=%s recorded=%s actual=%s",
                 self.label,
-                digest_on_record[:12],
+                recorded,
                 self.digest[:12],
             )
             raise AnalysisPlanMismatch(
                 "analysis plan changed after unblinding (label=%s): "
                 "recorded digest %s != plan digest %s"
-                % (self.label, digest_on_record[:12], self.digest[:12])
+                % (self.label, recorded, self.digest[:12])
             )
 
 
@@ -179,6 +184,8 @@ class HoldoutSplit:
         holdout_frac: float = 0.2,
         seed: int = 0,
     ) -> None:
+        if not 0.0 < holdout_frac < 1.0:
+            raise ValueError("holdout_frac must be in (0, 1)")
         items = sorted(cases)
         rng = random.Random(seed)
         shuffled = items[:]
@@ -190,9 +197,11 @@ class HoldoutSplit:
         self.opened = False
 
     def open(self) -> None:
-        """Single-use: opening the holdout is a recorded event."""
+        """Single-use: opening the holdout is a recorded event. A second
+        open() raises — the holdout is sealed once, then spent."""
         if self.opened:
-            logger.warning("holdout opened more than once — holdout discipline broken")
+            logger.error("holdout opened more than once — holdout discipline broken")
+            raise ValueError("holdout already opened; it is single-use")
         self.opened = True
         self.sealed = False
         logger.info("holdout opened cases=%d", len(self.holdout))
@@ -273,7 +282,9 @@ def compare_paired(
     SAME fixture set — pairing removes cross-fixture variance that would
     otherwise swamp the two-sample noise band (observed in the E1 loop:
     pooled two-sample tests read uniformly positive deltas inconclusive,
-    biasing RSI loops toward stasis). Exact for <= 20 pairs.
+    biasing RSI loops toward stasis). Exactness by stat: "mean" is exact
+    for <= 20 pairs; "sign" is exact at any n; "trimmed_mean" is exact
+    when the retained-pair count is <= 20 (trim first, then enumerate).
 
     stat selects the test statistic:
     - "mean" (default): sign-flip permutation on the mean delta. The
@@ -293,6 +304,11 @@ def compare_paired(
     selection on the monitor."""
     if stat not in ("mean", "sign", "trimmed_mean"):
         raise ValueError("stat must be one of: mean, sign, trimmed_mean")
+    if stat == "trimmed_mean" and not 0.0 <= trim_frac < 0.5:
+        raise ValueError(
+            "trim_frac must be in [0, 0.5) for stat='trimmed_mean'; "
+            "at >= 0.5 every pair is trimmed and the gate can never decide"
+        )
     inc = list(incumbent_scores)
     cand = list(candidate_scores)
     if len(inc) != len(cand):

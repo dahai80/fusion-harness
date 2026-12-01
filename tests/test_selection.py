@@ -91,6 +91,36 @@ def test_holdout_split_contains_sealed_flag():
     assert s.opened is True
 
 
+def test_holdout_double_open_raises():
+    s = HoldoutSplit(["a", "b", "c", "d"], holdout_frac=0.5, seed=3)
+    s.open()
+    try:
+        s.open()
+    except ValueError as exc:
+        assert "single-use" in str(exc)
+    else:
+        raise AssertionError("second open() must raise — holdout is single-use")
+
+
+def test_holdout_frac_validated():
+    for bad in (0.0, 1.0, -0.2, 1.5):
+        try:
+            HoldoutSplit(["a", "b"], holdout_frac=bad, seed=0)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("holdout_frac=%r must be rejected" % bad)
+
+
+def test_compare_paired_rejects_degenerate_trim_frac():
+    import pytest
+
+    from fusion_harness.selection import compare_paired
+
+    with pytest.raises(ValueError, match="trim_frac"):
+        compare_paired([0.1, 0.2], [0.3, 0.4], stat="trimmed_mean", trim_frac=0.5)
+
+
 def test_compare_paired_clear_improvement_keeps():
     from fusion_harness.selection import compare_paired
 

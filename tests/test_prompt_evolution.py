@@ -88,7 +88,10 @@ def test_keeps_improvement_and_updates_incumbent():
     assert mem.counts()["keep"] == 1
 
 
-def test_rollback_keeps_incumbent_and_records_lesson():
+def test_inconclusive_recorded_as_inconclusive_not_rollback():
+    # The bad prompt scores 0 everywhere like the base: all-zero deltas,
+    # gate refuses. Recording that as rollback would bias future proposals
+    # against an unproven (not regressed) change.
     mem = EvolutionMemory()
     bad = BASE + " Be brief."
     propose = _make_proposer(
@@ -107,7 +110,8 @@ def test_rollback_keeps_incumbent_and_records_lesson():
     )
     assert out["final_prompt"] == BASE
     assert out["keeps"] == 0
-    assert mem.counts()["rollback"] == 1
+    assert mem.counts()["inconclusive"] == 1
+    assert mem.counts().get("rollback", 0) == 0
 
 
 def test_proposer_receives_missing_item_failures():

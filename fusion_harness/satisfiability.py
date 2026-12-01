@@ -33,13 +33,18 @@ def partition_satisfiability(
     trials: int = 1,
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Split fixtures into (satisfiable, structural_zeros) using the
-    caller's score_fn(prompt, fixture). A fixture is a structural zero
-    when the max score over both probe arms and `trials` repeats is ~0.
-    Use the SAME prompts intended for the real run."""
+    caller's score_fn(arm, fixture). `arm` is the literal arm label
+    "incumbent" or "candidate" — NOT a real prompt string. A score_fn
+    that expects real prompt text will return ~0 for both arm labels,
+    which the all-zeros warning below flags as a wiring error. A fixture
+    is a structural zero when the max score over both probe arms and
+    `trials` repeats is ~0. Scores are assumed to live on a 0..1-ish
+    scale where 0 means no signal; ZERO_TOLERANCE is absolute, not
+    relative."""
     satisfiable: List[Dict[str, Any]] = []
     zeros: List[Dict[str, Any]] = []
     for fixture in fixtures:
-        best = 0.0
+        best = float("-inf")
         for prompt in ("incumbent", "candidate"):
             for _ in range(max(1, trials)):
                 best = max(best, float(score_fn(prompt, fixture)))
@@ -53,6 +58,13 @@ def partition_satisfiability(
             zeros.append(fixture)
         else:
             satisfiable.append(fixture)
+    if zeros and not satisfiable:
+        logger.error(
+            "satisfiability probe: ALL %d fixtures are structural zeros — "
+            "this is almost always a scorer wiring error (did score_fn "
+            "expect a real prompt where the probe passes an arm label?)",
+            len(zeros),
+        )
     return satisfiable, zeros
 
 
