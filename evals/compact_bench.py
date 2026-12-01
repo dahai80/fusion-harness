@@ -131,8 +131,10 @@ def probe_continuation(
     probes = fixture.get("probe_questions") or []
     compacted = compactor.compact(list(fixture["messages"]), level)
     text = _text_of(compacted)
-    check = (lambda needle: needle in text) if containment == "verbatim" else (
-        lambda needle: _fuzzy_present(needle, text)
+    check = (
+        (lambda needle: needle in text)
+        if containment == "verbatim"
+        else (lambda needle: _fuzzy_present(needle, text))
     )
     unanswered = [
         {"question": p.get("question", "?"), "answer": p.get("answer", "")}

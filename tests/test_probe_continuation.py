@@ -51,9 +51,7 @@ class _Partial:
     # Keeps the deploy entrypoint fact but loses the credential rule —
     # task state half-survives, the probe must say exactly which half.
     def compact(self, messages, level="warning"):
-        return [
-            {"role": "system", "content": "deploys go through fusion-gateway port 11432"}
-        ]
+        return [{"role": "system", "content": "deploys go through fusion-gateway port 11432"}]
 
 
 def test_partial_retention_reports_what_answered():
