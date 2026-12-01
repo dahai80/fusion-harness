@@ -9,6 +9,7 @@ Usage sketch:
     out["final_prompt"], out["keeps"]
 """
 
+import hashlib
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
@@ -17,6 +18,31 @@ from fusion_harness.satisfiability import partition_satisfiability
 from fusion_harness.selection import compare_paired
 
 logger = logging.getLogger(__name__)
+
+
+def setup_digest(
+    component: str,
+    incumbent: str,
+    candidate: str,
+    fixtures: List[Dict[str, Any]],
+    score_fn: Callable[..., float],
+) -> str:
+    """Fingerprint of one gate setup: component, both prompts, fixture
+    names, scorer identity. Recorded on every EvolutionRecord so records
+    produced under different setups are detectable and never silently
+    pooled. Stable for identical inputs; sensitive to every input."""
+    parts = [
+        component,
+        incumbent,
+        candidate,
+        ",".join(sorted(str(f.get("name", "?")) for f in fixtures)),
+        "%s.%s"
+        % (
+            getattr(score_fn, "__module__", "?"),
+            getattr(score_fn, "__qualname__", repr(score_fn)),
+        ),
+    ]
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
 def oracle_score(messages: List[Dict[str, Any]], fixture: Dict[str, Any]) -> float:
@@ -69,10 +95,11 @@ def evolve_prompt(
     failure_fn: Optional[Callable[..., List[str]]] = None,
     compact_fn: Optional[Callable[[str, Dict[str, Any]], List[Dict[str, Any]]]] = None,
     satisfiability_trials: int = 0,
+    scorer_retries: int = 0,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
-    "excluded_fixtures"}.
+    "excluded_fixtures", "invalid_fixtures"}.
 
     satisfiability_trials > 0 enables a per-round satisfiability
     partition (arXiv 2610.37651 probe, motivated by the E4b replay):
@@ -82,7 +109,18 @@ def evolve_prompt(
     excluded from the gate. Exclusions are reported in
     "excluded_fixtures" (union across rounds), never hidden; the
     all-excluded case aborts the round loudly (near-certain scorer
-    wiring error). Default 0 keeps behavior and shape unchanged."""
+    wiring error). Default 0 keeps behavior and shape unchanged.
+
+    scorer_retries > 0 adds conclusive-trial semantics (a scorer
+    exception is an infrastructure fault, not a measurement): faulting
+    calls are retried up to scorer_retries times; fixtures whose scorer
+    still fails after retries are excluded and reported in
+    "invalid_fixtures" — never recorded as zeros, which the gate and
+    the satisfiability probe cannot distinguish from structural zeros.
+    The all-invalid case aborts the round loudly. Default 0 keeps
+    behavior unchanged (scorer exceptions propagate). The satisfiability
+    partition itself keeps the raw score_fn: a fault there aborts the
+    round loudly rather than silently biasing the partition."""
 
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
@@ -94,6 +132,31 @@ def evolve_prompt(
     keeps = 0
     round_log: List[Dict[str, Any]] = []
     excluded: List[str] = []
+    invalid: List[str] = []
+
+    def _safe_score(prompt: str, fixture: Dict[str, Any]) -> Optional[float]:
+        last_err: Optional[Exception] = None
+        for attempt in range(scorer_retries + 1):
+            try:
+                return float(score_fn(prompt, fixture))
+            except Exception as e:
+                last_err = e
+                logger.warning(
+                    "prompt-evolution: scorer fault fixture=%s attempt=%d/%d err=%s",
+                    fixture.get("name", "?"),
+                    attempt + 1,
+                    scorer_retries + 1,
+                    e,
+                )
+        logger.error(
+            "prompt-evolution: scorer failed after %d attempts fixture=%s err=%s "
+            "(fixture excluded as invalid, never recorded as zero)",
+            scorer_retries + 1,
+            fixture.get("name", "?"),
+            last_err,
+        )
+        return None
+
     for r in range(rounds):
         failures = _failures_for(final_prompt, fixtures)
         lessons = ""
@@ -133,9 +196,38 @@ def evolve_prompt(
                 )
         inc_means = []
         cand_means = []
+        round_invalid: List[Dict[str, Any]] = []
         for fixture in round_fixtures:
-            inc_means.append(sum(score_fn(final_prompt, fixture) for _ in range(trials)) / trials)
-            cand_means.append(sum(score_fn(candidate, fixture) for _ in range(trials)) / trials)
+            if scorer_retries > 0:
+                inc_vals = [_safe_score(final_prompt, fixture) for _ in range(trials)]
+                cand_vals = [_safe_score(candidate, fixture) for _ in range(trials)]
+                if any(v is None for v in inc_vals + cand_vals):
+                    name = fixture.get("name", "?")
+                    if name not in invalid:
+                        invalid.append(name)
+                    round_invalid.append(fixture)
+                    continue
+                inc_m = sum(inc_vals) / trials
+                cand_m = sum(cand_vals) / trials
+            else:
+                inc_m = sum(score_fn(final_prompt, fixture) for _ in range(trials)) / trials
+                cand_m = sum(score_fn(candidate, fixture) for _ in range(trials)) / trials
+            inc_means.append(inc_m)
+            cand_means.append(cand_m)
+        if round_invalid and not inc_means:
+            logger.error(
+                "prompt-evolution round=%d: ALL fixtures invalid (scorer faults) "
+                "— aborting round as inconclusive",
+                r + 1,
+            )
+            round_log.append(
+                {
+                    "verdict": "inconclusive",
+                    "p": 1.0,
+                    "invalid_fixtures": [f.get("name", "?") for f in round_invalid],
+                }
+            )
+            break
         verdict = compare_paired(inc_means, cand_means, alpha=alpha, seed=seed + r)
         kept = verdict["verdict"] == "keep"
         if kept:
@@ -159,7 +251,14 @@ def evolve_prompt(
                         )
                     ],
                     verdict=verdict["verdict"],
-                    eval_context={"round": r + 1, "trials": trials, "fixtures": len(fixtures)},
+                    eval_context={
+                        "round": r + 1,
+                        "trials": trials,
+                        "fixtures": len(fixtures),
+                        "setup_digest": setup_digest(
+                            component, final_prompt, candidate, fixtures, score_fn
+                        ),
+                    },
                     provenance="fusion-harness/prompt_evolution",
                 )
             )
@@ -176,4 +275,5 @@ def evolve_prompt(
         "keeps": keeps,
         "rounds": round_log,
         "excluded_fixtures": excluded,
+        "invalid_fixtures": invalid,
     }
