@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.38.1
+version: 0.39.0
 updated: 2026-12-01
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,15 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.39.0 (2026-12-01)
+
+### Added
+
+- Continuation-validity probe (#213): `compact_bench.probe_continuation(compactor, fixture, level, containment)` — fixture-level `probe_questions` whose answers are facts an executor needs to continue after compaction; reports `probe_recall` plus the unanswered list (what state was lost, not just how much). Neutral 1.0 when no probes defined; verbatim/fuzzy discipline shared with `stub_score`, default `fuzzy`.
+- Retention-ratio reporting (#215): `run_fixture` reports `retention_ratio` (token-level) and `char_retention_ratio` (CompAct-Bench convention, arXiv 2611.25673) alongside token counts — cross-compactor comparisons can stratify by matched retention instead of confounding quality with output length.
+- Per-round satisfiability probe in prompt-evolution (#216): opt-in check that each round's fixtures still carry signal before scoring, reusing `partition_satisfiability`.
+- Gate-selection guide (#214): judge schema discipline — rationale fields are data, not verdicts.
 
 ## 0.38.1 (2026-12-01)
 
