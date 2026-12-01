@@ -96,6 +96,8 @@ def evolve_prompt(
     compact_fn: Optional[Callable[[str, Dict[str, Any]], List[Dict[str, Any]]]] = None,
     satisfiability_trials: int = 0,
     scorer_retries: int = 0,
+    anchor: str = "none",
+    anchor_tol: float = 0.05,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
@@ -120,7 +122,21 @@ def evolve_prompt(
     The all-invalid case aborts the round loudly. Default 0 keeps
     behavior unchanged (scorer exceptions propagate). The satisfiability
     partition itself keeps the raw score_fn: a fault there aborts the
-    round loudly rather than silently biasing the partition."""
+    round loudly rather than silently biasing the partition.
+
+    anchor="record" or "start" enables a per-fixture non-regression
+    guard (incumbent-anchor accumulation: a paired significance gate
+    against the incumbent bounds only ONE acceptance, so candidates
+    that improve the average while eroding a minority fixture silently
+    accumulate category loss across accepted rounds — arXiv
+    2610.40416 TAME Prop 1). Every fixture's candidate mean must stay
+    within anchor_tol of the reference level: "record" = best level
+    ever deployed (bounds loss below the best state reached),
+    "start" = the round-1 incumbent level. A candidate that passes
+    significance but violates the anchor is NOT kept; its verdict is
+    recorded as rollback with the violating fixtures named in
+    "anchor_violations" — regression evidence, not "unproven".
+    Default "none" keeps behavior unchanged."""
 
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
@@ -133,6 +149,9 @@ def evolve_prompt(
     round_log: List[Dict[str, Any]] = []
     excluded: List[str] = []
     invalid: List[str] = []
+    if anchor not in ("none", "record", "start"):
+        raise ValueError("anchor must be one of: none, record, start")
+    anchor_levels: Dict[str, float] = {}
 
     def _safe_score(prompt: str, fixture: Dict[str, Any]) -> Optional[float]:
         last_err: Optional[Exception] = None
@@ -196,6 +215,7 @@ def evolve_prompt(
                 )
         inc_means = []
         cand_means = []
+        scored_names: List[str] = []
         round_invalid: List[Dict[str, Any]] = []
         for fixture in round_fixtures:
             if scorer_retries > 0:
@@ -214,6 +234,14 @@ def evolve_prompt(
                 cand_m = sum(score_fn(candidate, fixture) for _ in range(trials)) / trials
             inc_means.append(inc_m)
             cand_means.append(cand_m)
+            scored_names.append(fixture.get("name", "?"))
+        if anchor != "none" and not anchor_levels and inc_means:
+            anchor_levels = dict(zip(scored_names, inc_means))
+            logger.info(
+                "prompt-evolution: anchor=%s initialized at round-1 incumbent levels %s",
+                anchor,
+                {k: round(v, 4) for k, v in anchor_levels.items()},
+            )
         if round_invalid and not inc_means:
             logger.error(
                 "prompt-evolution round=%d: ALL fixtures invalid (scorer faults) "
@@ -230,6 +258,28 @@ def evolve_prompt(
             break
         verdict = compare_paired(inc_means, cand_means, alpha=alpha, seed=seed + r)
         kept = verdict["verdict"] == "keep"
+        if kept and anchor != "none":
+            violations = [
+                n
+                for n, cm in zip(scored_names, cand_means)
+                if n in anchor_levels and cm < anchor_levels[n] - anchor_tol
+            ]
+            if violations:
+                verdict = dict(verdict)
+                verdict["verdict"] = "rollback"
+                verdict["anchor_violations"] = violations
+                kept = False
+                logger.warning(
+                    "prompt-evolution round=%d: anchor=%s refused candidate — "
+                    "fixtures below reference minus tol %.3f: %s",
+                    r + 1,
+                    anchor,
+                    anchor_tol,
+                    violations,
+                )
+        if kept and anchor == "record":
+            for n, cm in zip(scored_names, cand_means):
+                anchor_levels[n] = max(anchor_levels.get(n, cm), cm)
         if kept:
             final_prompt = candidate
             keeps += 1
@@ -249,7 +299,12 @@ def evolve_prompt(
                             verdict["p"],
                             verdict["verdict"],
                         )
-                    ],
+                    ]
+                    + (
+                        ["anchor violations: %s" % ", ".join(verdict["anchor_violations"])]
+                        if "anchor_violations" in verdict
+                        else []
+                    ),
                     verdict=verdict["verdict"],
                     eval_context={
                         "round": r + 1,
