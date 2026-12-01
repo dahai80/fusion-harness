@@ -149,12 +149,9 @@ def evolve_prompt(
     round_log: List[Dict[str, Any]] = []
     excluded: List[str] = []
     invalid: List[str] = []
-<<<<<<< HEAD
-=======
     if anchor not in ("none", "record", "start"):
         raise ValueError("anchor must be one of: none, record, start")
     anchor_levels: Dict[str, float] = {}
->>>>>>> 569fdf1 (feat(prompt-evolution): opt-in record/start anchor guard against accumulated category loss)
 
     def _safe_score(prompt: str, fixture: Dict[str, Any]) -> Optional[float]:
         last_err: Optional[Exception] = None
@@ -218,10 +215,7 @@ def evolve_prompt(
                 )
         inc_means = []
         cand_means = []
-<<<<<<< HEAD
-=======
         scored_names: List[str] = []
->>>>>>> 569fdf1 (feat(prompt-evolution): opt-in record/start anchor guard against accumulated category loss)
         round_invalid: List[Dict[str, Any]] = []
         for fixture in round_fixtures:
             if scorer_retries > 0:
@@ -240,8 +234,6 @@ def evolve_prompt(
                 cand_m = sum(score_fn(candidate, fixture) for _ in range(trials)) / trials
             inc_means.append(inc_m)
             cand_means.append(cand_m)
-<<<<<<< HEAD
-=======
             scored_names.append(fixture.get("name", "?"))
         if anchor != "none" and not anchor_levels and inc_means:
             anchor_levels = dict(zip(scored_names, inc_means))
@@ -250,7 +242,6 @@ def evolve_prompt(
                 anchor,
                 {k: round(v, 4) for k, v in anchor_levels.items()},
             )
->>>>>>> 569fdf1 (feat(prompt-evolution): opt-in record/start anchor guard against accumulated category loss)
         if round_invalid and not inc_means:
             logger.error(
                 "prompt-evolution round=%d: ALL fixtures invalid (scorer faults) "
