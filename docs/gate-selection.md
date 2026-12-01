@@ -27,6 +27,8 @@ synthetic and real-task fixture sets.
 | `"sign"` | outlier magnitudes untrustworthy | magnitude-dominated verdicts; needs >= ~9 pairs for power | exact always |
 | `"trimmed_mean"` | heterogeneous real-task fixture sets | single stubborn fixture pinning exact p at its floor and starving the loop | exact <= 20 pairs |
 
+Caveat: trimming corrects outlier MAGNITUDE, not tie mass. On fixture sets where some markers are unsatisfiable for every prompt, both arms score zero on those fixtures and the sign flips do not move the trimmed deltas — the permutation floor stays above alpha no matter which stat is chosen. Check that the candidate can actually score on most fixtures (satisfiable oracle, e.g. fuzzy containment) before reaching for an aggregate stat: containment is upstream of stat choice.
+
 Evidence (published experiments):
 
 - Pooled two-sample tests can read uniformly positive per-fixture
