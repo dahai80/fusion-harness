@@ -234,6 +234,7 @@ from fusion_harness.horizon import (
     summarize,
     wilson_ci,
 )
+from fusion_harness.report_gate import FAILURE_LEXEMES, GateVerdict, verify_report
 from fusion_harness.outbox import OutboxStore
 from fusion_harness.policies import (
     ReceiptCache,
@@ -401,6 +402,7 @@ __all__ = [
     "compare_paired",
     "evolve_prompt",
     "oracle_score",
+<<<<<<< HEAD
     "StageStats",
     "estimate_params",
     "predicted_silent",
@@ -408,4 +410,9 @@ __all__ = [
     "intervention_load",
     "summarize",
     "wilson_ci",
+=======
+    "FAILURE_LEXEMES",
+    "GateVerdict",
+    "verify_report",
+>>>>>>> e6f8806 (feat(report-gate): deterministic report-integrity gate (Visibility Invariant))
 ]
