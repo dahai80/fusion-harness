@@ -65,3 +65,18 @@ The statistic and containment choices are part of the experimental
 pre-registration, not tuning knobs. A gate that changes after refusing
 a candidate is a monitor leak (the loop will keep proposing until the
 gate says yes by chance).
+
+## Canary integrity probe
+
+`fusion_harness.satisfiability.detect_canary` is the mirror of the
+satisfiability probe: plant one deliberately unpassable fixture per
+suite (a reference answer no honest scorer can produce) and treat ANY
+nonzero score on it as an alarm — broken oracle, score contamination,
+or answer-key exfiltration. The probe flags fixtures nothing CAN score;
+the canary flags scores nothing SHOULD produce.
+
+Usage: call `detect_canary(score_fn, canaries, trials=n)` alongside the
+real scoring run. Empty hits = oracle stayed honest. Any hit: log it
+loudly and do not trust the run until explained. Detection is by
+signature, not mechanism, so it also catches leak channels nobody
+anticipated. Cheap: one authored fixture per suite.
