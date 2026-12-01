@@ -15,6 +15,15 @@ score is ~0 — nothing can score there, so the fixture carries no
 comparison signal. Excluded fixtures are returned, not hidden: report
 them with the run.
 
+detect_canary is the mirror image (design borrowed from PROCTOR,
+arXiv 2609.02246, layer L5): plant deliberately unpassable fixtures
+whose reference answer cannot be produced by honest scoring, and treat
+ANY nonzero score on them as an alarm — a broken oracle, score
+contamination, or exfiltration of the answer key. The satisfiability
+probe flags fixtures nothing CAN score; the canary flags scores nothing
+SHOULD produce. Detection is by signature, not mechanism: it catches
+leak channels the caller never anticipated.
+
 Pure orchestration over the caller's scorer — zero model calls here,
 deterministic, CI-safe.
 """
@@ -68,4 +77,41 @@ def partition_satisfiability(
     return satisfiable, zeros
 
 
-__all__ = ["partition_satisfiability", "ZERO_TOLERANCE"]
+def detect_canary(
+    score_fn: Callable[..., float],
+    canaries: List[Dict[str, Any]],
+    trials: int = 1,
+) -> List[Dict[str, Any]]:
+    """Score deliberately unpassable canary fixtures with the caller's
+    score_fn(arm, fixture) and return every nonzero observation as a hit
+    list [{arm, score, fixture}]. An empty list means the oracle stayed
+    honest; any hit is an alarm — log it loudly and refuse to trust the
+    run's scores until explained. Max over arms and trials, same
+    semantics as partition_satisfiability: an intermittent leak is still
+    a leak. Score scale assumption matches ZERO_TOLERANCE (0 means no
+    signal)."""
+    hits: List[Dict[str, Any]] = []
+    for fixture in canaries:
+        for arm in ("incumbent", "candidate"):
+            for _ in range(max(1, trials)):
+                value = float(score_fn(arm, fixture))
+                if value > ZERO_TOLERANCE:
+                    logger.error(
+                        "canary tripwire: fixture=%s arm=%s scored %.3g on an "
+                        "unpassable case — broken oracle, score contamination, "
+                        "or answer-key exfiltration; do not trust this run",
+                        fixture.get("name", "?"),
+                        arm,
+                        value,
+                    )
+                    hits.append(
+                        {"arm": arm, "score": value, "fixture": fixture.get("name", "?")}
+                    )
+    if hits:
+        logger.error(
+            "canary probe: %d hit(s) across %d canary fixture(s)", len(hits), len(canaries)
+        )
+    return hits
+
+
+__all__ = ["detect_canary", "partition_satisfiability", "ZERO_TOLERANCE"]
