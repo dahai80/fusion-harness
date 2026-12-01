@@ -311,9 +311,7 @@ class Compactor:
         # because file paths, identifiers and quoted facts recur verbatim.
         if not self.config.summary_source_guard or not content.strip():
             return content
-        history = " ".join(
-            str(m.get("content") or "") for m in messages if isinstance(m, dict)
-        )
+        history = " ".join(str(m.get("content") or "") for m in messages if isinstance(m, dict))
         hist = self._source_tokens(history)
         kept = []
         dropped = 0
@@ -327,8 +325,11 @@ class Compactor:
                 kept.append(line)
                 continue
             dropped += 1
-            logger.warning("source-guard dropped summary line (%d tokens unsupported): %s",
-                           len(tokens), line.strip()[:120])
+            logger.warning(
+                "source-guard dropped summary line (%d tokens unsupported): %s",
+                len(tokens),
+                line.strip()[:120],
+            )
         if dropped:
             self.failure_stats["source_guard_dropped"] = (
                 self.failure_stats.get("source_guard_dropped", 0) + dropped

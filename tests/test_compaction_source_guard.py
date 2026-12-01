@@ -9,7 +9,10 @@ def _compactor():
 
 
 HISTORY = [
-    {"role": "user", "content": "Fix the login bug in auth/session.py. Never delete the fixture files."},
+    {
+        "role": "user",
+        "content": "Fix the login bug in auth/session.py. Never delete the fixture files.",
+    },
     {"role": "assistant", "content": "Reading auth/session.py", "tool_calls": []},
     {"role": "tool", "content": "def login(user, password): ...  # 42 lines"},
     {"role": "assistant", "content": "Edited auth/session.py, tests pass"},
@@ -70,9 +73,7 @@ def test_retention_captures_user_imperatives():
 
 
 def test_retention_keyword_still_works():
-    rl = RetentionList.from_messages(
-        [{"role": "system", "content": "constraint: ascii only"}]
-    )
+    rl = RetentionList.from_messages([{"role": "system", "content": "constraint: ascii only"}])
     assert any("ascii only" in c for c in rl.constraints)
 
 
