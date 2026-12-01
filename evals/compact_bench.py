@@ -186,9 +186,7 @@ def run_fixture(
         "tokens_compacted": tokens_compacted,
         "tokens_saved": tokens_full - tokens_compacted,
         "retention_ratio": round(tokens_compacted / tokens_full, 6) if tokens_full else 1.0,
-        "char_retention_ratio": (
-            round(chars_compacted / chars_full, 6) if chars_full else 1.0
-        ),
+        "char_retention_ratio": (round(chars_compacted / chars_full, 6) if chars_full else 1.0),
         "task_success_delta": bool(score_b["success"]) - bool(score_a["success"]),
         "rule_recall": score_b["rule_recall"],
     }
