@@ -130,6 +130,28 @@ def test_compare_paired_clear_improvement_keeps():
     assert result["verdict"] == "keep"
 
 
+def test_compare_paired_clear_regression_rolls_back():
+    from fusion_harness.selection import compare_paired
+
+    inc = [0.9] * 8
+    cand = [0.1] * 8
+    result = compare_paired(inc, cand, seed=7)
+    assert result["verdict"] == "rollback"
+    assert abs(result["p"] - 2 / 256) < 1e-12
+
+
+def test_compare_paired_hand_computed_floor():
+    # Deltas [2,2,2,2]: observed |mean| = 2; of 16 sign-flip masks only the
+    # all-keep and all-flip masks reach |sum| >= 8, so p = 2/16 = 0.125 —
+    # exactly the n=4 permutation floor 2/2^(n-1). Assert against the hand
+    # value, not against another call into the same code path.
+    from fusion_harness.selection import compare_paired
+
+    result = compare_paired([0.0, 0.0, 0.0, 0.0], [2.0, 2.0, 2.0, 2.0], seed=0)
+    assert result["p"] == 0.125
+    assert result["verdict"] == "inconclusive"
+
+
 def test_compare_paired_noisy_absolute_gap_but_consistent_deltas_keeps():
     """The E1 failure mode: cross-fixture variance swamps the two-sample
     band, but per-fixture deltas are uniformly positive — paired test
