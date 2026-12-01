@@ -225,6 +225,15 @@ from fusion_harness.team_topology import (
     TopologySelector,
 )
 from fusion_harness.session_log import SessionEventLog
+from fusion_harness.horizon import (
+    StageStats,
+    estimate_params,
+    intervention_load,
+    predicted_silent,
+    safe_horizon,
+    summarize,
+    wilson_ci,
+)
 from fusion_harness.outbox import OutboxStore
 from fusion_harness.policies import (
     ReceiptCache,
@@ -392,4 +401,11 @@ __all__ = [
     "compare_paired",
     "evolve_prompt",
     "oracle_score",
+    "StageStats",
+    "estimate_params",
+    "predicted_silent",
+    "safe_horizon",
+    "intervention_load",
+    "summarize",
+    "wilson_ci",
 ]
