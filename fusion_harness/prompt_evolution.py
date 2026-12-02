@@ -45,6 +45,13 @@ def setup_digest(
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
 
 
+def _trial_variance(vals: List[float]) -> float:
+    if not vals:
+        return 0.0
+    m = sum(vals) / len(vals)
+    return sum((v - m) ** 2 for v in vals) / len(vals)
+
+
 def oracle_score(messages: List[Dict[str, Any]], fixture: Dict[str, Any]) -> float:
     """Continuous deterministic score: task-marker recall + pinned-rule
     recall, each 0..1. Same continuous oracle E1's v4 amendment adopted
@@ -98,6 +105,8 @@ def evolve_prompt(
     scorer_retries: int = 0,
     anchor: str = "none",
     anchor_tol: float = 0.05,
+    estimate_noise: bool = False,
+    noise_k: float = 2.0,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
@@ -136,7 +145,17 @@ def evolve_prompt(
     significance but violates the anchor is NOT kept; its verdict is
     recorded as rollback with the violating fixtures named in
     "anchor_violations" — regression evidence, not "unproven".
-    Default "none" keeps behavior unchanged."""
+    Default "none" keeps behavior unchanged.
+
+    estimate_noise=True adds a margin-above-noise condition (arXiv
+    2610.40416 TAME T1: a margin of zero accepts churn that only looks
+    like progress). The band is estimated from the per-trial dispersion
+    the loop already paid for: combined per-fixture variance of both
+    arms' trial scores, propagated to the mean delta (SEM), scaled by
+    noise_k, and passed to the gate as band_floor — a candidate must
+    clear REAL measurement noise, not just zero. trials == 1 carries no
+    dispersion information, so the band is 0 (estimation is a no-op).
+    Default False keeps behavior unchanged (band_floor 0.0)."""
 
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
@@ -151,6 +170,8 @@ def evolve_prompt(
     invalid: List[str] = []
     if anchor not in ("none", "record", "start"):
         raise ValueError("anchor must be one of: none, record, start")
+    if noise_k < 0:
+        raise ValueError("noise_k must be >= 0")
     anchor_levels: Dict[str, float] = {}
 
     def _safe_score(prompt: str, fixture: Dict[str, Any]) -> Optional[float]:
@@ -217,6 +238,7 @@ def evolve_prompt(
         cand_means = []
         scored_names: List[str] = []
         round_invalid: List[Dict[str, Any]] = []
+        trial_vals: Dict[str, tuple] = {}
         for fixture in round_fixtures:
             if scorer_retries > 0:
                 inc_vals = [_safe_score(final_prompt, fixture) for _ in range(trials)]
@@ -230,11 +252,15 @@ def evolve_prompt(
                 inc_m = sum(inc_vals) / trials
                 cand_m = sum(cand_vals) / trials
             else:
-                inc_m = sum(score_fn(final_prompt, fixture) for _ in range(trials)) / trials
-                cand_m = sum(score_fn(candidate, fixture) for _ in range(trials)) / trials
+                inc_vals = [float(score_fn(final_prompt, fixture)) for _ in range(trials)]
+                cand_vals = [float(score_fn(candidate, fixture)) for _ in range(trials)]
+                inc_m = sum(inc_vals) / trials
+                cand_m = sum(cand_vals) / trials
             inc_means.append(inc_m)
             cand_means.append(cand_m)
             scored_names.append(fixture.get("name", "?"))
+            if estimate_noise and trials > 1:
+                trial_vals.setdefault(fixture.get("name", "?"), (inc_vals, cand_vals))
         if anchor != "none" and not anchor_levels and inc_means:
             anchor_levels = dict(zip(scored_names, inc_means))
             logger.info(
@@ -256,7 +282,29 @@ def evolve_prompt(
                 }
             )
             break
-        verdict = compare_paired(inc_means, cand_means, alpha=alpha, seed=seed + r)
+        band_floor = 0.0
+        if estimate_noise and trial_vals:
+            n = len(trial_vals)
+            total_var = sum(
+                _trial_variance(iv) + _trial_variance(cv) for iv, cv in trial_vals.values()
+            )
+            sem = (total_var / trials) ** 0.5 / n
+            band_floor = noise_k * sem
+            logger.info(
+                "prompt-evolution round=%d estimated noise band %.4f (k=%.1f, n=%d, trials=%d)",
+                r + 1,
+                band_floor,
+                noise_k,
+                n,
+                trials,
+            )
+        verdict = compare_paired(
+            inc_means,
+            cand_means,
+            alpha=alpha,
+            seed=seed + r,
+            **({"band_floor": band_floor} if estimate_noise else {}),
+        )
         kept = verdict["verdict"] == "keep"
         if kept and anchor != "none":
             violations = anchor_violations(anchor_levels, scored_names, cand_means, anchor_tol)
