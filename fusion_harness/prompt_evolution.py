@@ -15,7 +15,11 @@ from typing import Any, Callable, Dict, List, Optional
 
 from fusion_harness.evolution_memory import EvolutionMemory, EvolutionRecord
 from fusion_harness.satisfiability import partition_satisfiability
-from fusion_harness.selection import anchor_violations, compare_paired
+from fusion_harness.selection import (
+    anchor_violations,
+    compare_paired,
+    noise_band_from_trials,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,13 +47,6 @@ def setup_digest(
         ),
     ]
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:16]
-
-
-def _trial_variance(vals: List[float]) -> float:
-    if not vals:
-        return 0.0
-    m = sum(vals) / len(vals)
-    return sum((v - m) ** 2 for v in vals) / len(vals)
 
 
 def oracle_score(messages: List[Dict[str, Any]], fixture: Dict[str, Any]) -> float:
@@ -284,18 +281,16 @@ def evolve_prompt(
             break
         band_floor = 0.0
         if estimate_noise and trial_vals:
-            n = len(trial_vals)
-            total_var = sum(
-                _trial_variance(iv) + _trial_variance(cv) for iv, cv in trial_vals.values()
+            pairs = list(trial_vals.values())
+            band_floor = noise_band_from_trials(
+                [iv for iv, _cv in pairs], [cv for _iv, cv in pairs], noise_k=noise_k
             )
-            sem = (total_var / trials) ** 0.5 / n
-            band_floor = noise_k * sem
             logger.info(
                 "prompt-evolution round=%d estimated noise band %.4f (k=%.1f, n=%d, trials=%d)",
                 r + 1,
                 band_floor,
                 noise_k,
-                n,
+                len(pairs),
                 trials,
             )
         verdict = compare_paired(

@@ -14,6 +14,7 @@ import random
 import zlib
 
 from fusion_harness.prompt_evolution import evolve_prompt
+from fusion_harness.selection import noise_band_from_trials
 
 
 NAMES = ["fx-%d" % i for i in range(8)]
@@ -106,3 +107,30 @@ def test_estimate_noise_with_single_trial_is_noop():
         noise_k=2.0,
     )
     assert out["rounds"][-1]["noise_band"] == 0.0
+
+
+def test_noise_band_helper_computes_known_sem():
+    inc = [[0.4, 0.6], [0.4, 0.6]]
+    cand = [[0.5, 0.7], [0.5, 0.7]]
+    # per-fixture population variance 0.01 per arm; total 0.04 over 2
+    # fixtures; SEM = sqrt(0.04/2)/2 = 0.0707; band = 2 * SEM
+    band = noise_band_from_trials(inc, cand, noise_k=2.0)
+    assert abs(band - 2.0 * (0.04 / 2) ** 0.5 / 2) < 1e-12
+
+
+def test_noise_band_helper_single_trial_and_empty_are_zero():
+    assert noise_band_from_trials([[0.5]], [[0.7]]) == 0.0
+    assert noise_band_from_trials([], []) == 0.0
+
+
+def test_noise_band_helper_validates_inputs():
+    try:
+        noise_band_from_trials([[0.5, 0.6]], [[0.5, 0.6], [0.4, 0.5]])
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+    try:
+        noise_band_from_trials([[0.5, 0.6], [0.4]], [[0.5, 0.6], [0.4, 0.5]])
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
