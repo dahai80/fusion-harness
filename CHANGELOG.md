@@ -7,14 +7,21 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.40.0
-updated: 2026-12-01
+version: 0.41.0
+updated: 2026-12-02
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.41.0 (2026-12-02)
+
+### Added
+
+- Evolution-memory read API (#226): `latest_record(component)` — public read of the most recent `EvolutionRecord` for a component, so consumers can inspect the last gate verdict without reaching into internal storage.
+- Noise-margin estimation (#227): `evolve_prompt(estimate_noise=True, noise_k=2.0)` derives the gate's `band_floor` from the per-trial dispersion of both arms (combined per-fixture variance propagated to the SEM of the mean delta, scaled by `noise_k`) — churn that only looks like progress is now refused as `inconclusive` with a real `noise_band` instead of accepting a zero-margin sample delta. Default off; `trials == 1` is a no-op.
 
 ## 0.40.0 (2026-12-02)
 
