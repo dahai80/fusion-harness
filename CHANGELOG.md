@@ -27,6 +27,11 @@ source_of_truth:
 
 - Scoring primitives packaged (#221, fixes #219): `stub_score` + token helpers moved from `evals/compact_bench` into `fusion_harness/scoring.py`; `prompt_evolution` no longer imports the evals script in reverse (isolated test runs no longer depend on `sys.path` mutation order); `evals/compact_bench` re-exports for backward compatibility; `stub_score` exported at the package root.
 
+### Changed
+
+- Selection refactor (#223): `anchor_violations` comparison extracted into a reusable helper so consumer loops (agent-studio, cowork) can run the same per-fixture non-regression check without duplicating the logic. No behavior change.
+- Gate-selection docs (#224): documented anchor-guard semantics, scorer-fault (conclusive-trial) behavior and the setup digest in the gate-selection guide.
+
 ## 0.39.0 (2026-12-01)
 
 ### Added
