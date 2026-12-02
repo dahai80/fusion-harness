@@ -32,6 +32,13 @@ gated quiet pipeline in every cost regime.
 
 Intervention load alone is NOT a safety metric (T10): the quietest pipeline
 has the worst horizon. Always report horizon next to load.
+
+Replica provisioning (T7c/T7f/T7g): for m replicas of one stage under
+whole-outcome correlation rho, P(silent | m, rho) = rho*qf + (1-rho)*qf^m.
+The correlation floor rho*qf binds at EVERY m — above it no replica budget
+reaches the target and only decorrelation or fabrication reduction helps;
+below it the optimal replica/decorrelation bundle trades m*replica_cost
+against decorrelation_cost*(rho - rho_max(m)).
 """
 
 import logging
@@ -235,6 +242,229 @@ def optimal_gate_level(
     return {"d_star": d_star, "regime": regime, "p_silent_at_d_star": p_silent}
 
 
+def p_silent_replicas(qf: float, rho: float, m: int) -> float:
+    """T7c closed form: P(silent) for m replicas of one stage under
+    whole-outcome correlation rho:
+
+        P(silent | m, rho) = rho * qf + (1 - rho) * qf^m
+
+    qf = q * f is the stage's quiet-failure mass (probability the stage both
+    fails the goal and fabricates). rho = 0 recovers full independence
+    (qf^m); rho = 1 collapses parallel redundancy to series (qf)."""
+    if not 0.0 <= qf <= 1.0:
+        raise ValueError("qf must be in [0, 1]")
+    if not 0.0 <= rho <= 1.0:
+        raise ValueError("rho must be in [0, 1]")
+    if m < 1:
+        raise ValueError("m must be >= 1")
+    return rho * qf + (1.0 - rho) * qf**m
+
+
+def optimal_replicas(qf: float, rho: float, p_target: float) -> dict:
+    """T7f correlation floor: minimum replica count m* reaching a silence
+    target under whole-outcome correlation rho.
+
+    The floor law P(silent | m, rho) >= rho * qf holds for EVERY m: when
+    rho * qf > p_target no replica budget reaches the target and the only
+    levers are decorrelation (rho down) or fabrication reduction (f down).
+    When reachable, m* = ceil(log((p_target - rho*qf)/(1 - rho)) / log(qf))
+    and the replica bill grows like log(1/(1 - rho)) as correlation
+    worsens. Measure rho before provisioning replicas; spend on evidence
+    diversity rather than count (R7/R8)."""
+    if not 0.0 <= qf <= 1.0:
+        raise ValueError("qf must be in [0, 1]")
+    if not 0.0 <= rho < 1.0:
+        raise ValueError("rho must be in [0, 1)")
+    if not 0.0 < p_target < 1.0:
+        raise ValueError("p_target must be in (0, 1)")
+    floor = rho * qf
+    if qf <= 0.0:
+        logger.info("horizon: replicas qf=0 (fail-visible), no redundancy needed")
+        return {
+            "m_star": 1,
+            "regime": "fail_visible",
+            "floor": 0.0,
+            "p_silent_at_m_star": 0.0,
+        }
+    if qf >= 1.0:
+        logger.warning("horizon: replicas qf=1, silence certain at every m")
+        return {
+            "m_star": None,
+            "regime": "qf_saturated",
+            "floor": max(floor, 1.0),
+            "p_silent_at_m_star": 1.0,
+        }
+    if floor > p_target + 1e-12:
+        logger.warning(
+            "horizon: correlation floor rho*qf=%.4f > p_target=%.4f: no replica budget works",
+            floor,
+            p_target,
+        )
+        return {
+            "m_star": None,
+            "regime": "floor_unreachable",
+            "floor": floor,
+            "p_silent_at_m_star": None,
+        }
+    # reachable: m* from the inverted closed form (m >= 1)
+    if qf <= p_target:
+        m_star = 1
+    else:
+        m_star = math.ceil(math.log((p_target - floor) / (1.0 - rho)) / math.log(qf))
+        m_star = max(1, m_star)
+    while p_silent_replicas(qf, rho, m_star) > p_target + 1e-12:
+        m_star += 1
+    p_at = p_silent_replicas(qf, rho, m_star)
+    logger.info(
+        "horizon: replicas qf=%.4f rho=%.4f p_target=%.4f -> m*=%d P(silent)=%.5f floor=%.5f",
+        qf,
+        rho,
+        p_target,
+        m_star,
+        p_at,
+        floor,
+    )
+    return {
+        "m_star": m_star,
+        "regime": "reachable",
+        "floor": floor,
+        "p_silent_at_m_star": p_at,
+    }
+
+
+def min_decorrelation(qf: float, p_target: float, m: int = None) -> dict:
+    """T7g decorrelation requirement: the maximum whole-outcome correlation
+    rho the silence target tolerates.
+
+    Asymptotic (m=None): rho_max = p_target / qf, never lower at any replica
+    count — if the workflow's natural correlation exceeds it, some
+    decorrelation is unavoidable at ANY replica budget. Per-count form:
+    rho_max(m) = (p_target - qf^m) / (qf - qf^m), the cheapest rho allowed
+    by exactly m replicas (T7g per-m boundary)."""
+    if not 0.0 <= qf <= 1.0:
+        raise ValueError("qf must be in [0, 1]")
+    if not 0.0 < p_target < 1.0:
+        raise ValueError("p_target must be in (0, 1)")
+    if qf <= p_target:
+        logger.info("horizon: decorrelation qf=%.4f <= target, none needed", qf)
+        return {"rho_max": 1.0, "regime": "no_decorrelation_needed"}
+    if qf >= 1.0:
+        logger.warning("horizon: decorrelation qf=1, target unreachable at any rho<1")
+        return {"rho_max": p_target, "regime": "qf_saturated"}
+    if m is None:
+        rho_max = p_target / qf
+        logger.info(
+            "horizon: decorrelation asymptotic rho_max=%.4f (qf=%.4f, p_target=%.4f)",
+            rho_max,
+            qf,
+            p_target,
+        )
+        return {"rho_max": rho_max, "regime": "asymptotic_floor"}
+    if m < 1:
+        raise ValueError("m must be >= 1")
+    qf_m = qf**m
+    if m == 1:
+        # P(silent | 1, rho) = qf regardless of rho
+        rho_max = 1.0 if qf_m <= p_target else 0.0
+    else:
+        denom = qf - qf_m
+        rho_max = 0.0 if denom <= 0.0 else max(0.0, min(1.0, (p_target - qf_m) / denom))
+    logger.info(
+        "horizon: decorrelation m=%d rho_max=%.4f (qf=%.4f, p_target=%.4f)",
+        m,
+        rho_max,
+        qf,
+        p_target,
+    )
+    return {"rho_max": rho_max, "regime": "per_count"}
+
+
+def optimal_replica_bundle(
+    qf: float,
+    rho: float,
+    p_target: float,
+    replica_cost: float,
+    decorrelation_cost: float,
+    m_cap: int = 64,
+) -> dict:
+    """T7g cost-optimal replica/decorrelation bundle: minimize
+    m * replica_cost + decorrelation_cost * max(0, rho - rho_max(m))
+    subject to the silence constraint P(silent | m, rho_effective) <=
+    p_target. The discrete optimum sits at or one step past the feasibility
+    boundary m_min = ceil(ln p_target / ln qf): replicas are bought first,
+    decorrelation relaxed only as far as they allow. Infeasible counts
+    (floor or per-m boundary violated) are skipped; if NO count works the
+    floor is binding and the bundle is unreachable without reducing f."""
+    if not 0.0 <= qf <= 1.0:
+        raise ValueError("qf must be in [0, 1]")
+    if not 0.0 <= rho < 1.0:
+        raise ValueError("rho must be in [0, 1)")
+    if not 0.0 < p_target < 1.0:
+        raise ValueError("p_target must be in (0, 1)")
+    if replica_cost < 0 or decorrelation_cost < 0:
+        raise ValueError("costs must be non-negative")
+    if qf <= 0.0:
+        logger.info("horizon: bundle qf=0 (fail-visible), single replica")
+        return {
+            "m": 1,
+            "decorrelation_needed": 0.0,
+            "total_cost": replica_cost,
+            "regime": "fail_visible",
+        }
+    best = None
+    for m in range(1, m_cap + 1):
+        qf_m = qf**m
+        # constraint P(m, rho_eff) <= p_target holds iff rho_eff <= rho_max(m);
+        # negative rho_max means unreachable at this m even at rho = 0
+        if m == 1:
+            rho_max_m = 1.0 if qf_m <= p_target else -1.0
+        else:
+            denom = qf - qf_m
+            rho_max_m = (p_target - qf_m) / denom if denom > 0.0 else -1.0
+        if rho_max_m < 0.0:
+            continue
+        dec = max(0.0, rho - min(1.0, rho_max_m))
+        cost = m * replica_cost + decorrelation_cost * dec
+        if best is None or cost < best["total_cost"] - 1e-12:
+            best = {
+                "m": m,
+                "decorrelation_needed": dec,
+                "total_cost": cost,
+                "regime": "optimal",
+            }
+        # decorrelation already free: more replicas only add cost
+        if dec <= 0.0:
+            break
+    if best is None:
+        floor = rho * qf
+        logger.warning(
+            "horizon: bundle infeasible within m_cap=%d (qf=%.4f, p_target=%.4f, floor=%.4f)",
+            m_cap,
+            qf,
+            p_target,
+            floor,
+        )
+        return {
+            "m": None,
+            "decorrelation_needed": None,
+            "total_cost": None,
+            "regime": "floor_unreachable",
+            "floor": floor,
+        }
+    logger.info(
+        "horizon: bundle qf=%.4f rho=%.4f p_target=%.4f c_r=%.3g kappa=%.3g -> m=%d dec=%.4f cost=%.4g",
+        qf,
+        rho,
+        p_target,
+        replica_cost,
+        decorrelation_cost,
+        best["m"],
+        best["decorrelation_needed"],
+        best["total_cost"],
+    )
+    return best
+
+
 __all__ = [
     "StageStats",
     "wilson_ci",
@@ -243,5 +473,8 @@ __all__ = [
     "safe_horizon",
     "intervention_load",
     "optimal_gate_level",
+    "optimal_replicas",
+    "min_decorrelation",
+    "optimal_replica_bundle",
     "summarize",
 ]
