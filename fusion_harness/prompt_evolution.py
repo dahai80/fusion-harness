@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from fusion_harness.evolution_memory import EvolutionMemory, EvolutionRecord
 from fusion_harness.satisfiability import partition_satisfiability
-from fusion_harness.selection import compare_paired
+from fusion_harness.selection import anchor_violations, compare_paired
 
 logger = logging.getLogger(__name__)
 
@@ -259,11 +259,7 @@ def evolve_prompt(
         verdict = compare_paired(inc_means, cand_means, alpha=alpha, seed=seed + r)
         kept = verdict["verdict"] == "keep"
         if kept and anchor != "none":
-            violations = [
-                n
-                for n, cm in zip(scored_names, cand_means)
-                if n in anchor_levels and cm < anchor_levels[n] - anchor_tol
-            ]
+            violations = anchor_violations(anchor_levels, scored_names, cand_means, anchor_tol)
             if violations:
                 verdict = dict(verdict)
                 verdict["verdict"] = "rollback"

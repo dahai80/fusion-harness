@@ -372,3 +372,26 @@ def compare_paired(
         stat,
     )
     return result
+
+
+def anchor_violations(
+    anchor_levels: Dict[str, float],
+    scored_names: Sequence[str],
+    candidate_means: Sequence[float],
+    anchor_tol: float,
+) -> List[str]:
+    """Per-fixture non-regression check for acceptance rules that hold a
+    reference level per fixture ("record" = best level ever deployed,
+    "start" = the level at loop start). Returns the names of fixtures
+    whose candidate mean fell below the reference minus tolerance. A
+    paired significance gate against the incumbent bounds only ONE
+    acceptance; without such a check, candidates that improve the
+    average while eroding a minority fixture accumulate category loss
+    across accepted rounds (arXiv 2610.40416 TAME Prop 1). Unknown
+    fixture names are skipped (fixture set may grow or shrink across
+    rounds). Empty list = candidate passes the anchor."""
+    return [
+        name
+        for name, cand_mean in zip(scored_names, candidate_means)
+        if name in anchor_levels and cand_mean < anchor_levels[name] - anchor_tol
+    ]
