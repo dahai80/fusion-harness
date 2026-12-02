@@ -7,8 +7,8 @@ doc_type: guide
 title: { zh: "门控选择指南", en: "Gate selection guide" }
 audience: developer
 status: draft
-version: 0.1.0
-updated: 2026-11-30
+version: 0.2.0
+updated: 2026-12-02
 owner: "@dahai"
 source_of_truth:
   - docs/gate-selection.md
@@ -96,3 +96,55 @@ confabulate the reasoning; rationale-first raised exact-match agreement
 same principle already governs the proposer schemas
 (`prompt_evolution`, agent-studio `evolution_driver`): rationale and
 predicted outcomes are emitted before the artifact they justify.
+
+## Anchor guard (`evolve_prompt(anchor=...)`)
+
+A paired significance gate against the incumbent bounds only ONE
+acceptance. Candidates that improve the average while eroding a
+minority fixture pass every single round, and the loss accumulates
+silently across accepted rounds — arXiv 2610.40416 (TAME, Prop 1)
+proves the incumbent anchor bounds nothing over a run, and that a
+category can lose half its score range this way. We reproduced the
+shape on this gate: a minority fixture category lost a large fraction
+of its level over dozens of accepted rounds while the average
+saturated.
+
+| anchor | reference level | guarantee |
+|---|---|---|
+| `"none"` (default) | — | single-acceptance bound only; losses accumulate |
+| `"record"` | best level ever deployed per fixture | bounds every fixture's loss below the best state reached, minus `anchor_tol` |
+| `"start"` | round-1 incumbent levels | bounds loss below the start state; allows pull-backs below later peaks |
+
+A candidate that passes significance but violates the anchor is NOT
+kept; the verdict is recorded as rollback with the violating fixtures
+named in `anchor_violations` (proven regression evidence, not
+"unproven"). The price, as the theory predicts, is fewer accepted
+updates when every proposal trades a category away. The check is also
+available standalone as `selection.anchor_violations` for consumer
+loops that drive `compare_paired` directly.
+
+## Scorer-fault semantics (`evolve_prompt(scorer_retries=...)`)
+
+A scorer exception is an infrastructure fault, not a measurement.
+Recorded as a zero it is indistinguishable from a structural zero and
+poisons both the paired gate and the satisfiability probe. Injection
+testing on the gate: faults recorded as zeros never manufacture false
+rollbacks — the gate refuses instead — but a sharp starvation cliff
+sits at a ~50% fault rate (every config inconclusive there), and the
+reported delta decays monotonically toward zero well before the verdict
+changes, so dashboards mislead first.
+
+With `scorer_retries > 0`: faulting calls are retried (each attempt
+logged at WARNING, exhaustion at ERROR); fixtures still failing are
+excluded and reported in `invalid_fixtures` — never recorded as zeros;
+an all-invalid round aborts loudly as inconclusive. The satisfiability
+partition keeps the raw `score_fn`: a fault there aborts loudly rather
+than silently biasing the partition. Default 0 keeps the
+exception-propagation contract.
+
+## Setup digest (`setup_digest`)
+
+Every `EvolutionRecord.eval_context` carries `setup_digest`: a hash of
+component, both prompts, sorted fixture names, and scorer identity.
+Records produced under different setups are detectable and can never be
+silently pooled when lessons are summarized for future rounds.
