@@ -142,6 +142,31 @@ partition keeps the raw `score_fn`: a fault there aborts loudly rather
 than silently biasing the partition. Default 0 keeps the
 exception-propagation contract.
 
+## Noise margin (`estimate_noise`)
+
+A gate with `band_floor = 0` keeps anything whose sample delta is
+positive and significant. With noisy scorers that includes pure churn:
+a candidate whose true delta is zero still shows a nonzero sample
+delta, and the keep/rollback call is then driven by sampling luck.
+Acceptance-rule theory (arXiv 2610.40416, TAME T1) states the margin
+must clear measurement noise, not zero.
+
+`evolve_prompt(estimate_noise=True, noise_k=2.0)` estimates the band
+from the per-trial dispersion the loop already paid for: combined
+per-fixture variance of both arms' trial scores, propagated to the SEM
+of the mean delta, scaled by `noise_k`, and passed to the gate as
+`band_floor`. The estimated band is reported in the verdict's
+`noise_band` (0.0 when estimation is off), so dashboards can show
+margin-above-noise next to delta and p. `trials = 1` carries no
+dispersion information: estimation is a no-op. Default off — behavior
+unchanged.
+
+Consumer loops that drive `compare_paired` directly call
+`selection.noise_band_from_trials(incumbent_trials, candidate_trials,
+noise_k)` and pass the result as `band_floor`. The estimator validates
+paired lengths and equal trials per fixture; fewer than 2 trials
+returns 0.0.
+
 ## Setup digest (`setup_digest`)
 
 Every `EvolutionRecord.eval_context` carries `setup_digest`: a hash of
