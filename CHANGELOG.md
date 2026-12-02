@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.39.0
+version: 0.40.0
 updated: 2026-12-01
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,17 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.40.0 (2026-12-02)
+
+### Added
+
+- Conclusive-trial semantics + setup fingerprint (#218): `evolve_prompt(scorer_retries=N)` — a scorer exception is an infrastructure fault, not a measurement; faulting calls retry, fixtures still failing are excluded and reported in `invalid_fixtures` (never recorded as zeros), all-invalid rounds abort as `inconclusive`. `setup_digest()` fingerprints component + prompts + fixture names + scorer identity on every `EvolutionRecord` — records from different setups are detectable, never silently pooled.
+- Anchor guard (#220): `evolve_prompt(anchor="record"|"start", anchor_tol=...)` — per-fixture non-regression reference level (arXiv 2610.40416 TAME Prop 1); a candidate passing significance but eroding a minority fixture beyond `anchor_tol` is recorded as rollback with `anchor_violations` named. Default `"none"` unchanged.
+
+### Fixed
+
+- Scoring primitives packaged (#221, fixes #219): `stub_score` + token helpers moved from `evals/compact_bench` into `fusion_harness/scoring.py`; `prompt_evolution` no longer imports the evals script in reverse (isolated test runs no longer depend on `sys.path` mutation order); `evals/compact_bench` re-exports for backward compatibility; `stub_score` exported at the package root.
 
 ## 0.39.0 (2026-12-01)
 
