@@ -287,3 +287,140 @@ class TestOptimalGateLevel:
             optimal_gate_level(0.3, 0.8, 5, 1.5, 1.0, 50.0, beta=1.0)
         with pytest.raises(ValueError):
             optimal_gate_level(0.3, 0.8, 5, 1.5, 1.0, 50.0, beta=-0.1)
+
+class TestReplicaAdvisor:
+    # T7c/T7f/T7g closed forms, cross-checked against
+    # experiments/factory-theory t7_m_replica_sim / t7f / t7g results
+
+    def test_p_silent_replicas_limits(self):
+        from fusion_harness.horizon import p_silent_replicas
+
+        assert p_silent_replicas(0.3, 0.0, 4) == pytest.approx(0.3**4)
+        assert p_silent_replicas(0.3, 1.0, 4) == pytest.approx(0.3)
+        # series collapse: rho=1 makes every m identical
+        assert p_silent_replicas(0.3, 1.0, 8) == pytest.approx(0.3)
+
+    def test_optimal_replicas_independent_case(self):
+        from fusion_harness.horizon import optimal_replicas
+
+        out = optimal_replicas(0.3, 0.0, 0.01)
+        assert out["regime"] == "reachable"
+        assert out["m_star"] == 4
+        assert out["p_silent_at_m_star"] <= 0.01
+
+    def test_optimal_replicas_minimality(self):
+        from fusion_harness.horizon import optimal_replicas, p_silent_replicas
+
+        for rho in (0.0, 0.2, 0.3):
+            out = optimal_replicas(0.3, rho, 0.1)
+            m = out["m_star"]
+            assert p_silent_replicas(0.3, rho, m) <= 0.1 + 1e-12
+            if m > 1:
+                assert p_silent_replicas(0.3, rho, m - 1) > 0.1
+
+    def test_optimal_replicas_floor_unreachable(self):
+        from fusion_harness.horizon import optimal_replicas
+
+        # T7f worked example: rho=0.6, qf=0.05 floors silence at 0.03,
+        # three times the 1% target
+        out = optimal_replicas(0.05, 0.6, 0.01)
+        assert out["m_star"] is None
+        assert out["regime"] == "floor_unreachable"
+        assert out["floor"] == pytest.approx(0.03)
+
+    def test_optimal_replicas_fail_visible(self):
+        from fusion_harness.horizon import optimal_replicas
+
+        out = optimal_replicas(0.0, 0.4, 0.01)
+        assert out["regime"] == "fail_visible"
+        assert out["p_silent_at_m_star"] == 0.0
+
+    def test_optimal_replicas_qf_saturated(self):
+        from fusion_harness.horizon import optimal_replicas
+
+        out = optimal_replicas(1.0, 0.4, 0.01)
+        assert out["regime"] == "qf_saturated"
+        assert out["m_star"] is None
+
+    def test_optimal_replicas_validates(self):
+        from fusion_harness.horizon import optimal_replicas
+
+        with pytest.raises(ValueError):
+            optimal_replicas(0.3, 1.0, 0.01)
+        with pytest.raises(ValueError):
+            optimal_replicas(0.3, 0.1, 0.0)
+        with pytest.raises(ValueError):
+            optimal_replicas(0.3, 0.1, 1.0)
+
+    def test_min_decorrelation_asymptotic(self):
+        from fusion_harness.horizon import min_decorrelation
+
+        out = min_decorrelation(0.3, 0.01)
+        assert out["rho_max"] == pytest.approx(0.01 / 0.3)
+        assert out["regime"] == "asymptotic_floor"
+
+    def test_min_decorrelation_not_needed(self):
+        from fusion_harness.horizon import min_decorrelation
+
+        assert min_decorrelation(0.05, 0.1)["regime"] == "no_decorrelation_needed"
+
+    def test_min_decorrelation_per_count(self):
+        from fusion_harness.horizon import min_decorrelation
+
+        # m=4: qf^4 = 0.0081 <= target but rho still bounded
+        out4 = min_decorrelation(0.3, 0.01, m=4)
+        assert out4["rho_max"] == pytest.approx((0.01 - 0.3**4) / (0.3 - 0.3**4))
+        # m=3: qf^3 = 0.027 > target, unreachable even at rho=0
+        out3 = min_decorrelation(0.3, 0.01, m=3)
+        assert out3["rho_max"] == 0.0
+        # m=5: qf^5 = 0.00243 -> rho_max = (0.01 - 0.00243)/(0.3 - 0.00243)
+        out5 = min_decorrelation(0.3, 0.01, m=5)
+        assert out5["rho_max"] == pytest.approx((0.01 - 0.3**5) / (0.3 - 0.3**5))
+
+    def test_bundle_cheap_replicas_buy_count_first(self):
+        from fusion_harness.horizon import optimal_replica_bundle
+
+        # T7g reading: replicas bought first, decorrelation relaxed only as
+        # far as they allow (rho_max(4) = 0.1435 >= rho = 0.1 -> dec = 0)
+        out = optimal_replica_bundle(0.3, 0.1, 0.05, replica_cost=0.01, decorrelation_cost=5.0)
+        assert out["regime"] == "optimal"
+        assert out["m"] == 4
+        assert out["decorrelation_needed"] == pytest.approx(0.0)
+
+    def test_bundle_matches_brute_force(self):
+        from fusion_harness.horizon import optimal_replica_bundle
+
+        qf, rho, p = 0.3, 0.1, 0.05
+        c_r, kappa = 0.01, 5.0
+        out = optimal_replica_bundle(qf, rho, p, c_r, kappa)
+        best = None
+        for m in range(1, 65):
+            qf_m = qf**m
+            if m == 1:
+                rho_max = 1.0 if qf_m <= p else -1.0
+            else:
+                denom = qf - qf_m
+                rho_max = (p - qf_m) / denom if denom > 0.0 else -1.0
+            if rho_max < 0:
+                continue
+            dec = max(0.0, rho - min(1.0, rho_max))
+            cost = m * c_r + kappa * dec
+            if best is None or cost < best[1] - 1e-12:
+                best = (m, cost, dec)
+        assert out["m"] == best[0]
+        assert out["total_cost"] == pytest.approx(best[1])
+
+    def test_bundle_infeasible(self):
+        from fusion_harness.horizon import optimal_replica_bundle
+
+        out = optimal_replica_bundle(0.9, 0.5, 0.001, replica_cost=1.0, decorrelation_cost=5.0)
+        assert out["m"] is None
+        assert out["regime"] == "floor_unreachable"
+
+    def test_bundle_validates(self):
+        from fusion_harness.horizon import optimal_replica_bundle
+
+        with pytest.raises(ValueError):
+            optimal_replica_bundle(0.3, 0.8, 0.01, -1.0, 5.0)
+        with pytest.raises(ValueError):
+            optimal_replica_bundle(0.3, 1.0, 0.01, 1.0, 5.0)
