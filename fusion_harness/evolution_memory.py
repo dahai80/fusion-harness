@@ -138,6 +138,16 @@ class EvolutionMemory:
         header = "evolution lessons for %s (%d records):" % (component, len(picked))
         return header + "\n" + "\n".join(lines)
 
+    def latest_record(self, component: str) -> Optional[EvolutionRecord]:
+        """Most recent record for `component`, or None. Public read access
+        for one-round-per-invocation drivers that persist per-fixture
+        anchor levels across invocations (the record anchor: best level
+        ever deployed) without touching private state."""
+        for record in reversed(self._records):
+            if record.component == component:
+                return record
+        return None
+
     def counts(self) -> Dict[str, int]:
         out = {v: 0 for v in VERDICTS}
         for r in self._records:
