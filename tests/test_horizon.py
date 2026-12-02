@@ -288,6 +288,7 @@ class TestOptimalGateLevel:
         with pytest.raises(ValueError):
             optimal_gate_level(0.3, 0.8, 5, 1.5, 1.0, 50.0, beta=-0.1)
 
+
 class TestReplicaAdvisor:
     # T7c/T7f/T7g closed forms, cross-checked against
     # experiments/factory-theory t7_m_replica_sim / t7f / t7g results
