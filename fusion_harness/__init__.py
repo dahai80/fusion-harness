@@ -411,7 +411,7 @@ __all__ = [
     "safe_horizon",
     "intervention_load",
     "optimal_gate_level",
-"summarize",
+    "summarize",
     "wilson_ci",
     "FAILURE_LEXEMES",
     "GateVerdict",

@@ -211,8 +211,15 @@ def optimal_gate_level(
     logger.info(
         "horizon: gate recommendation q=%.4f f=%.4f n=%d c=%.3g C_int=%.3g C_sil=%.3g "
         "-> d*=%.4f regime=%s P(silent)=%.5f",
-        q_hat, f_hat, n_stages, gate_cost, intervention_cost, silence_cost,
-        d_star, regime, p_silent,
+        q_hat,
+        f_hat,
+        n_stages,
+        gate_cost,
+        intervention_cost,
+        silence_cost,
+        d_star,
+        regime,
+        p_silent,
     )
     return {"d_star": d_star, "regime": regime, "p_silent_at_d_star": p_silent}
 
