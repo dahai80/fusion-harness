@@ -159,6 +159,7 @@ def summarize(stages, epsilon: float = 0.05, cost_params: dict = None) -> dict:
             cost_params["gate_cost"],
             cost_params["intervention_cost"],
             cost_params["silence_cost"],
+            beta=cost_params.get("false_negative_rate", 0.0),
         )
     logger.info("horizon: summarize %d stages -> %s", len(stages), out)
     return out
@@ -171,18 +172,26 @@ def optimal_gate_level(
     gate_cost: float,
     intervention_cost: float,
     silence_cost: float,
+    beta: float = 0.0,
 ) -> dict:
-    """T12 cost model: optimal uniform gate detection d* from the FOC
+    """T12/T12b cost model: optimal uniform gate detection d* from the FOC
 
-        ((1 - q) + q * f * (1 - d*))^(n - 1) = (c + C_int * q * f) / (C_sil * q * f)
+        ((1 - q) * (1 - beta) + q * f * (1 - d*))^(n - 1) = (c + C_int * q * f) / (C_sil * q * f)
 
-    Corners: rhs >= 1 means gating never pays (d* = 0); rhs small enough that
-    the closed form exceeds 1 means gate everything (d* = 1). Requires f > 0
-    (a fail-visible pipeline needs no gates at all, T3)."""
+    beta is the false-negative report rate on the success channel (T11):
+    honest-but-wrong failure flags. Its cry-wolf load n*(1-q)*beta is
+    d-independent and does not enter the FOC, but it damps the no-flag base,
+    so d* falls as beta rises (T12b: a noisy honest channel is a free partial
+    detector and relaxes the paid gate). Corners: rhs >= 1 means gating never
+    pays (d* = 0); rhs small enough that the closed form exceeds 1 means gate
+    everything (d* = 1). Requires f > 0 (a fail-visible pipeline needs no
+    gates at all, T3)."""
     if n_stages < 1:
         raise ValueError("n_stages must be >= 1")
     if gate_cost < 0 or intervention_cost < 0 or silence_cost < 0:
         raise ValueError("costs must be non-negative")
+    if beta < 0.0 or beta >= 1.0:
+        raise ValueError("beta must be in [0, 1)")
     if f_hat is None or f_hat <= 0.0:
         logger.info("horizon: f=0 (fail-visible), no gates needed")
         return {"d_star": 0.0, "regime": "encoding", "p_silent_at_d_star": 0.0}
@@ -190,12 +199,13 @@ def optimal_gate_level(
         logger.info("horizon: q=0, no failures to gate")
         return {"d_star": 0.0, "regime": "no_failures", "p_silent_at_d_star": 0.0}
     rhs = (gate_cost + intervention_cost * q_hat * f_hat) / (silence_cost * q_hat * f_hat)
+    quiet_ok = (1.0 - q_hat) * (1.0 - beta)
     if rhs >= 1.0:
         d_star = 0.0
         regime = "silence_cheap"
     else:
         x = rhs ** (1.0 / (n_stages - 1)) if n_stages > 1 else 0.0
-        d_star = ((1.0 - q_hat) + q_hat * f_hat - x) / (q_hat * f_hat)
+        d_star = (quiet_ok + q_hat * f_hat - x) / (q_hat * f_hat)
         if d_star >= 1.0:
             d_star = 1.0
             regime = "silence_catastrophic"
@@ -205,11 +215,11 @@ def optimal_gate_level(
         else:
             regime = "interior"
     d_star = min(1.0, max(0.0, d_star))
-    no_flag = (1.0 - q_hat) + q_hat * f_hat * (1.0 - d_star)
-    all_ok = (1.0 - q_hat) ** n_stages
+    no_flag = quiet_ok + q_hat * f_hat * (1.0 - d_star)
+    all_ok = quiet_ok**n_stages
     p_silent = max(0.0, no_flag**n_stages - all_ok)
     logger.info(
-        "horizon: gate recommendation q=%.4f f=%.4f n=%d c=%.3g C_int=%.3g C_sil=%.3g "
+        "horizon: gate recommendation q=%.4f f=%.4f n=%d c=%.3g C_int=%.3g C_sil=%.3g beta=%.3g "
         "-> d*=%.4f regime=%s P(silent)=%.5f",
         q_hat,
         f_hat,
@@ -217,6 +227,7 @@ def optimal_gate_level(
         gate_cost,
         intervention_cost,
         silence_cost,
+        beta,
         d_star,
         regime,
         p_silent,

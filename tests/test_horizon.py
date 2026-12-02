@@ -170,6 +170,26 @@ class TestSummarize:
         assert rec["d_star"] == pytest.approx(1.0)
         assert rec["regime"] == "silence_catastrophic"
 
+    def test_cost_params_false_negative_rate_passthrough(self):
+        stages = [
+            StageStats("a", attempts=200, failures=60, gate_downgrades=40, gated=True),
+            StageStats("b", attempts=200, failures=30, gated=False),
+        ]
+        base = summarize(
+            stages,
+            cost_params={"gate_cost": 1.5, "intervention_cost": 1.0, "silence_cost": 50.0},
+        )["gate_recommendation"]
+        relaxed = summarize(
+            stages,
+            cost_params={
+                "gate_cost": 1.5,
+                "intervention_cost": 1.0,
+                "silence_cost": 50.0,
+                "false_negative_rate": 0.1,
+            },
+        )["gate_recommendation"]
+        assert relaxed["d_star"] <= base["d_star"]
+
 
 class TestOptimalGateLevel:
     def test_silence_cheap_corner(self):
@@ -218,3 +238,52 @@ class TestOptimalGateLevel:
     def test_negative_cost_raises(self):
         with pytest.raises(ValueError):
             optimal_gate_level(0.1, 0.5, 5, -1.0, 1.0, 10.0)
+
+    def test_beta_zero_matches_beta_free_signature(self):
+        # beta defaults to 0: T12b extension is backward compatible
+        a = optimal_gate_level(0.3, 0.8, 5, 1.5, 1.0, 50.0)
+        b = optimal_gate_level(0.3, 0.8, 5, 1.5, 1.0, 50.0, beta=0.0)
+        assert a == b
+
+    def test_interior_beta_matches_grid_search(self):
+        # T12b closed form with beta must minimize the damped-base cost curve
+        q, f, n, c, c_int, c_sil, beta = 0.3, 0.8, 8, 1.5, 1.0, 50.0, 0.1
+        rec = optimal_gate_level(q, f, n, c, c_int, c_sil, beta=beta)
+        assert rec["regime"] == "interior"
+
+        def cost(d):
+            quiet = (1 - q) * (1 - beta)
+            p_silent = (quiet + q * f * (1 - d)) ** n - quiet**n
+            e_flags = n * (q * (1 - f) + q * f * d + (1 - q) * beta)
+            return n * c * d + c_int * e_flags + c_sil * p_silent
+
+        grid = [cost(i / 2000) for i in range(2001)]
+        assert cost(rec["d_star"]) <= min(grid) + 1e-6
+
+    def test_beta_relaxes_gate(self):
+        # T12b: d* falls monotonically as beta rises (noisy honest channel is
+        # a free partial detector); mirrors t12b_beta_cost_model.py numbers
+        prev = 1.0
+        for beta in (0.0, 0.05, 0.1, 0.2):
+            rec = optimal_gate_level(0.3, 0.8, 8, 1.5, 1.0, 50.0, beta=beta)
+            assert rec["d_star"] <= prev
+            prev = rec["d_star"]
+        assert optimal_gate_level(0.3, 0.8, 8, 1.5, 1.0, 50.0, beta=0.3)["d_star"] == 0.0
+
+    def test_beta_silent_probability_formula_consistent(self):
+        # P(silent) at the returned d* must equal the T12b damped-base
+        # formula; note the FOC pins the no-flag base, so the optimizer
+        # converts beta's safety gain into gate savings and P(silent) at the
+        # *new* optimum is NOT below the beta=0 optimum (economic
+        # substitution, not extra safety).
+        q, f, n, c, c_int, c_sil, beta = 0.3, 0.8, 8, 1.5, 1.0, 50.0, 0.1
+        rec = optimal_gate_level(q, f, n, c, c_int, c_sil, beta=beta)
+        quiet = (1 - q) * (1 - beta)
+        expected = (quiet + q * f * (1 - rec["d_star"])) ** n - quiet**n
+        assert rec["p_silent_at_d_star"] == pytest.approx(expected, abs=1e-9)
+
+    def test_invalid_beta_raises(self):
+        with pytest.raises(ValueError):
+            optimal_gate_level(0.3, 0.8, 5, 1.5, 1.0, 50.0, beta=1.0)
+        with pytest.raises(ValueError):
+            optimal_gate_level(0.3, 0.8, 5, 1.5, 1.0, 50.0, beta=-0.1)
