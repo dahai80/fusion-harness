@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.41.0
+version: 0.42.0
 updated: 2026-12-02
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,13 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.42.0 (2026-12-02)
+
+### Added
+
+- False-negative rate beta in the gate cost model (#229): `optimal_gate_level(beta=...)` integrates the T11 false-negative report rate into the T12 first-order condition — the cry-wolf load damps the no-flag base, so d* falls monotonically as beta rises (a noisy honest channel is an economic substitute for paid gate infrastructure). Backward compatible (`beta=0` reproduces T12 exactly); `summarize(cost_params={'false_negative_rate': ...})` passes it through.
+- Replica/decorrelation advisor (#230): horizon reliability closed forms completing the T7 theorem-to-code chain — `p_silent_replicas(qf, rho, m)` (T7c), `optimal_replicas(qf, rho, p_target)` (T7f correlation floor: no replica budget reaches a target below `rho*qf`), `min_decorrelation(qf, p_target, m)` (T7g asymptotic and per-count `rho_max`), and `optimal_replica_bundle(qf, rho, p_target, replica_cost, decorrelation_cost)` (cost-optimal replicas + decorrelation bundle under the silence constraint).
 
 ## 0.41.0 (2026-12-02)
 
