@@ -395,3 +395,43 @@ def anchor_violations(
         for name, cand_mean in zip(scored_names, candidate_means)
         if name in anchor_levels and cand_mean < anchor_levels[name] - anchor_tol
     ]
+
+
+def noise_band_from_trials(
+    incumbent_trials: Sequence[Sequence[float]],
+    candidate_trials: Sequence[Sequence[float]],
+    noise_k: float = 2.0,
+) -> float:
+    """SEM-based noise band for the mean paired delta, from per-fixture
+    per-trial scores. A gate with band_floor 0 keeps anything whose
+    sample delta is positive and significant — with noisy scorers that
+    includes pure churn, whose true delta is 0 but whose sample delta
+    is nonzero by sampling luck (arXiv 2610.40416 TAME T1: the margin
+    must clear measurement noise, not zero). The band is the combined
+    per-fixture variance of both arms' trial scores propagated to the
+    SEM of the mean delta across fixtures, scaled by noise_k. Trials
+    per fixture must be equal; fewer than 2 trials carries no
+    dispersion information and returns 0.0. Empty or zero-variance
+    inputs also return 0.0. Consumers driving compare_paired directly
+    call this and pass the result as band_floor."""
+    if len(incumbent_trials) != len(candidate_trials):
+        raise ValueError("noise band needs paired per-fixture trial lists")
+    trials = 0
+    total_var = 0.0
+    n = 0
+    for inc_vals, cand_vals in zip(incumbent_trials, candidate_trials):
+        if not inc_vals or not cand_vals:
+            continue
+        if trials and (len(inc_vals) != trials or len(cand_vals) != trials):
+            raise ValueError("trials per fixture must be equal")
+        trials = len(inc_vals)
+        total_var += _pvar(inc_vals) + _pvar(cand_vals)
+        n += 1
+    if n == 0 or trials < 2:
+        return 0.0
+    return noise_k * (total_var / trials) ** 0.5 / n
+
+
+def _pvar(xs: Sequence[float]) -> float:
+    m = sum(xs) / len(xs)
+    return sum((x - m) ** 2 for x in xs) / len(xs)
