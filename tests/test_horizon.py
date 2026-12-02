@@ -8,6 +8,7 @@ from fusion_harness.horizon import (
     StageStats,
     estimate_params,
     intervention_load,
+    optimal_gate_level,
     predicted_silent,
     safe_horizon,
     summarize,
@@ -155,3 +156,65 @@ class TestSummarize:
         assert out["f_hat"] is None
         assert out["p_silent"] == 0.0
         assert out["n_max"] == math.inf
+
+    def test_cost_params_add_gate_recommendation(self):
+        stages = [
+            StageStats("a", attempts=200, failures=20, gate_downgrades=10, gated=True),
+            StageStats("b", attempts=200, failures=10, gated=False),
+        ]
+        out = summarize(
+            stages,
+            cost_params={"gate_cost": 0.5, "intervention_cost": 1.0, "silence_cost": 100.0},
+        )
+        rec = out["gate_recommendation"]
+        assert rec["d_star"] == pytest.approx(1.0)
+        assert rec["regime"] == "silence_catastrophic"
+
+
+class TestOptimalGateLevel:
+    def test_silence_cheap_corner(self):
+        # rhs = (0.5 + 1*0.1*0.5) / (10 * 0.1 * 0.5) = 1.1 >= 1 -> no gates
+        rec = optimal_gate_level(0.1, 0.5, 5, 0.5, 1.0, 10.0)
+        assert rec["d_star"] == 0.0
+        assert rec["regime"] == "silence_cheap"
+
+    def test_silence_catastrophic_corner(self):
+        rec = optimal_gate_level(0.1, 0.5, 5, 0.5, 1.0, 100.0)
+        assert rec["d_star"] == 1.0
+        assert rec["regime"] == "silence_catastrophic"
+        assert rec["p_silent_at_d_star"] == 0.0
+
+    def test_interior_matches_grid_search(self):
+        # closed-form d* must minimize the T12 cost curve (grid cross-check,
+        # mirrors experiments/factory-theory t12_cost_model.py)
+        q, f, n, c, c_int, c_sil = 0.3, 0.8, 5, 1.5, 1.0, 10.0
+        rec = optimal_gate_level(q, f, n, c, c_int, c_sil)
+        assert rec["regime"] == "interior"
+
+        def cost(d):
+            p_silent = ((1 - q) + q * f * (1 - d)) ** n - (1 - q) ** n
+            e_flags = n * q * (1 - f) + n * q * f * d
+            return n * c * d + c_int * e_flags + c_sil * p_silent
+
+        grid = [cost(i / 2000) for i in range(2001)]
+        assert cost(rec["d_star"]) <= min(grid) + 1e-6
+
+    def test_fail_visible_needs_no_gates(self):
+        # f=0 (T3): no gates needed regardless of costs
+        rec = optimal_gate_level(0.1, 0.0, 5, 0.5, 1.0, 1000.0)
+        assert rec["d_star"] == 0.0
+        assert rec["regime"] == "encoding"
+        assert rec["p_silent_at_d_star"] == 0.0
+
+    def test_unobservable_f_treated_as_fail_visible(self):
+        rec = optimal_gate_level(0.1, None, 5, 0.5, 1.0, 1000.0)
+        assert rec["regime"] == "encoding"
+
+    def test_zero_failures(self):
+        rec = optimal_gate_level(0.0, 0.5, 5, 0.5, 1.0, 1000.0)
+        assert rec["regime"] == "no_failures"
+        assert rec["d_star"] == 0.0
+
+    def test_negative_cost_raises(self):
+        with pytest.raises(ValueError):
+            optimal_gate_level(0.1, 0.5, 5, -1.0, 1.0, 10.0)

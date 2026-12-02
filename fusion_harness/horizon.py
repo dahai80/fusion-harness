@@ -18,6 +18,18 @@ of at least one escaped silent failure below epsilon:
 
     N_max = ln(1 - epsilon) / ln(1 - P(silent))
 
+Gate-level recommendation (T12 cost model): with per-stage gate cost c,
+intervention cost C_int and silence cost C_sil, the optimal uniform gate
+detection d* solves the first-order condition
+
+    ((1 - q) + q * f * (1 - d*))^(n - 1) = (c + C_int * q * f) / (C_sil * q * f)
+
+with corner solutions d* = 0 (silence cheap: gating never pays) and d* = 1
+(silence catastrophic: gate everything). The C_int * q * f numerator term
+matters: a caught fabrication is itself an intervention. The encoding choice
+still dominates (T3/T5b): fail-visible reports (f = 0) beat any optimally
+gated quiet pipeline in every cost regime.
+
 Intervention load alone is NOT a safety metric (T10): the quietest pipeline
 has the worst horizon. Always report horizon next to load.
 """
@@ -120,9 +132,11 @@ def intervention_load(stages) -> float:
     return load
 
 
-def summarize(stages, epsilon: float = 0.05) -> dict:
+def summarize(stages, epsilon: float = 0.05, cost_params: dict = None) -> dict:
     """One-call metrics dict for dashboards: q_hat, f_hat (+ Wilson CI),
-    P(silent), N_max, intervention load."""
+    P(silent), N_max, intervention load. With cost_params {gate_cost,
+    intervention_cost, silence_cost} also returns the T12 gate
+    recommendation d*."""
     q_hat, f_hat = estimate_params(stages)
     p_silent = predicted_silent(stages, q_hat=q_hat, f_hat=f_hat)
     out = {
@@ -137,8 +151,70 @@ def summarize(stages, epsilon: float = 0.05) -> dict:
     gated_catches = sum(s.gate_downgrades for s in stages if s.gated)
     if gated_failures > 0:
         out["f_hat_ci95"] = wilson_ci(gated_catches, gated_failures)[1:]
+    if cost_params:
+        out["gate_recommendation"] = optimal_gate_level(
+            q_hat,
+            f_hat,
+            len(stages),
+            cost_params["gate_cost"],
+            cost_params["intervention_cost"],
+            cost_params["silence_cost"],
+        )
     logger.info("horizon: summarize %d stages -> %s", len(stages), out)
     return out
+
+
+def optimal_gate_level(
+    q_hat: float,
+    f_hat: float,
+    n_stages: int,
+    gate_cost: float,
+    intervention_cost: float,
+    silence_cost: float,
+) -> dict:
+    """T12 cost model: optimal uniform gate detection d* from the FOC
+
+        ((1 - q) + q * f * (1 - d*))^(n - 1) = (c + C_int * q * f) / (C_sil * q * f)
+
+    Corners: rhs >= 1 means gating never pays (d* = 0); rhs small enough that
+    the closed form exceeds 1 means gate everything (d* = 1). Requires f > 0
+    (a fail-visible pipeline needs no gates at all, T3)."""
+    if n_stages < 1:
+        raise ValueError("n_stages must be >= 1")
+    if gate_cost < 0 or intervention_cost < 0 or silence_cost < 0:
+        raise ValueError("costs must be non-negative")
+    if f_hat is None or f_hat <= 0.0:
+        logger.info("horizon: f=0 (fail-visible), no gates needed")
+        return {"d_star": 0.0, "regime": "encoding", "p_silent_at_d_star": 0.0}
+    if q_hat <= 0.0:
+        logger.info("horizon: q=0, no failures to gate")
+        return {"d_star": 0.0, "regime": "no_failures", "p_silent_at_d_star": 0.0}
+    rhs = (gate_cost + intervention_cost * q_hat * f_hat) / (silence_cost * q_hat * f_hat)
+    if rhs >= 1.0:
+        d_star = 0.0
+        regime = "silence_cheap"
+    else:
+        x = rhs ** (1.0 / (n_stages - 1)) if n_stages > 1 else 0.0
+        d_star = ((1.0 - q_hat) + q_hat * f_hat - x) / (q_hat * f_hat)
+        if d_star >= 1.0:
+            d_star = 1.0
+            regime = "silence_catastrophic"
+        elif d_star < 0.0:
+            d_star = 0.0
+            regime = "silence_cheap"
+        else:
+            regime = "interior"
+    d_star = min(1.0, max(0.0, d_star))
+    no_flag = (1.0 - q_hat) + q_hat * f_hat * (1.0 - d_star)
+    all_ok = (1.0 - q_hat) ** n_stages
+    p_silent = max(0.0, no_flag**n_stages - all_ok)
+    logger.info(
+        "horizon: gate recommendation q=%.4f f=%.4f n=%d c=%.3g C_int=%.3g C_sil=%.3g "
+        "-> d*=%.4f regime=%s P(silent)=%.5f",
+        q_hat, f_hat, n_stages, gate_cost, intervention_cost, silence_cost,
+        d_star, regime, p_silent,
+    )
+    return {"d_star": d_star, "regime": regime, "p_silent_at_d_star": p_silent}
 
 
 __all__ = [
@@ -148,5 +224,6 @@ __all__ = [
     "predicted_silent",
     "safe_horizon",
     "intervention_load",
+    "optimal_gate_level",
     "summarize",
 ]
