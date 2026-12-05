@@ -240,7 +240,14 @@ from fusion_harness.horizon import (
     wilson_ci,
 )
 from fusion_harness.report_gate import FAILURE_LEXEMES, GateVerdict, verify_report
-from fusion_harness.outbox import OutboxStore
+from fusion_harness.outbox import (
+    OUTCOME_FAILED,
+    OUTCOME_OK,
+    OUTCOME_UNKNOWN,
+    SETTLE_OUTCOMES,
+    OutboxStore,
+    execute_effect_guarded,
+)
 from fusion_harness.policies import (
     ReceiptCache,
     RetryPolicy,
@@ -380,7 +387,12 @@ __all__ = [
     "LoopDetector",
     "TopologyError",
     "TopologySelector",
+    "OUTCOME_FAILED",
+    "OUTCOME_OK",
+    "OUTCOME_UNKNOWN",
+    "SETTLE_OUTCOMES",
     "OutboxStore",
+    "execute_effect_guarded",
     "PermissionDecision",
     "PermissionEngine",
     "PermissionMode",

@@ -19,7 +19,12 @@ from pathlib import Path
 import pytest
 
 from fusion_harness import OutboxStore
-from fusion_harness.outbox import ReceiptReplayed, ReconcileReport
+from fusion_harness.outbox import (
+    OUTCOME_UNKNOWN,
+    ReceiptReplayed,
+    ReconcileReport,
+    execute_effect_guarded,
+)
 
 
 class FakeClock:
@@ -230,3 +235,115 @@ class TestSerialClaim:
         assert store.claim_next().action == "first"
         store.settle(store.effect_by_receipt("run1:n1:first").id, ok=True)
         assert store.claim_next().action == "second"
+
+
+class TestTriStateSettle:
+    def test_unknown_requeues_with_backoff_instead_of_done(self, store, clock):
+        # Issue #233 Gap 1: response lost before the external commit —
+        # settling done would record a claim the world does not back.
+        (eid,) = store.commit_step("run1", [], [{"node_id": "n1", "action": "a", "payload": {}}])
+        store.claim_next()
+        store.settle(eid, outcome=OUTCOME_UNKNOWN, backoff_seconds=15.0)
+        fx = store.effect(eid)
+        assert fx.status == "pending", "unknown outcome must requeue, never mark done"
+        assert fx.last_error == "outcome unknown: external effect state not verified"
+        clock.advance(5)
+        assert store.claim_next() is None, "backoff must gate re-claim"
+        clock.advance(10)
+        assert store.claim_next().id == eid
+
+    def test_unknown_accepts_explicit_error(self, store):
+        (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
+        store.claim_next()
+        store.settle(eid, outcome="unknown", error="response lost after fn returned")
+        assert store.effect(eid).last_error == "response lost after fn returned"
+
+    def test_legacy_ok_still_settles_done(self, store):
+        (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
+        store.claim_next()
+        store.settle(eid, ok=True)
+        assert store.effect(eid).status == "done"
+
+    def test_legacy_failed_still_requeues(self, store):
+        (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
+        store.claim_next()
+        store.settle(eid, ok=False, error="boom", backoff_seconds=10.0)
+        fx = store.effect(eid)
+        assert fx.status == "pending"
+        assert fx.last_error == "boom"
+
+    def test_invalid_outcome_rejected(self, store):
+        (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
+        store.claim_next()
+        with pytest.raises(ValueError):
+            store.settle(eid, outcome="maybe")
+        with pytest.raises(ValueError):
+            store.settle(eid)
+
+    def test_outcome_overrides_ok(self, store):
+        (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
+        store.claim_next()
+        store.settle(eid, ok=True, outcome="unknown", backoff_seconds=5.0)
+        assert store.effect(eid).status == "pending"
+
+
+class TestGuardedRedelivery:
+    def test_crash_before_settle_does_not_duplicate_external_effect(self, tmp_path, clock):
+        # Issue #233 Gap 2 benchmark shape: worker executes the external
+        # effect, dies before settle; lease expires, reconcile requeues, a
+        # second worker redelivers. With the guarded default posture the
+        # fn runs exactly once — the ledger holds one effect.
+        db = str(tmp_path / "guarded.db")
+        ledger = []
+        calls = []
+
+        def external_effect(payload):
+            calls.append(payload)
+            ledger.append(payload)
+            return {"committed": payload}
+
+        s1 = OutboxStore(db, clock=clock)
+        (eid,) = s1.commit_step(
+            "run1", [], [{"node_id": "n1", "action": "charge", "payload": {"order": 7}}]
+        )
+        effect = s1.claim_next()
+        result, replayed = execute_effect_guarded(s1, effect, external_effect, "payload-1")
+        assert replayed is False
+        assert result == {"committed": "payload-1"}
+        # crash -9: no settle, process gone
+        s1._conn.close()
+
+        s2 = OutboxStore(db, clock=clock)
+        assert s2.claim_next() is None, "lease still held"
+        clock.advance(61)
+        assert s2.reconcile().requeued_effects == 1
+        effect2 = s2.claim_next()
+        assert effect2.id == eid
+        result2, replayed2 = execute_effect_guarded(s2, effect2, external_effect, "payload-1")
+        assert replayed2 is True, "redelivery must replay the recorded receipt"
+        assert result2 == {"committed": "payload-1"}
+        assert len(ledger) == 1, "external effect must commit exactly once"
+        assert len(calls) == 1
+        s2.settle(eid, outcome="ok")
+        assert s2.effect(eid).status == "done"
+        s2.close()
+
+    def test_different_receipt_keys_do_not_cross_dedupe(self, store):
+        calls = []
+
+        def fn(tag):
+            calls.append(tag)
+            return tag
+
+        ids = store.commit_step(
+            "run1",
+            [],
+            [
+                {"node_id": "n1", "action": "a1", "payload": {}},
+                {"node_id": "n1", "action": "a2", "payload": {}},
+            ],
+        )
+        for eid in ids:
+            effect = store.claim_next()
+            execute_effect_guarded(store, effect, fn, effect.action)
+        assert sorted(calls) == ["a1", "a2"], "distinct effects must each run once"

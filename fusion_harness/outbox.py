@@ -15,6 +15,15 @@ Semantics mapping:
 Crash model: WAL + synchronous=FULL — a kill -9 between commit_step and
 effect execution loses nothing; the effect is re-delivered on restart and
 consumers dedupe via receipts / (run_id, node_id, action) receipt keys.
+
+Issue #233 settle semantics: settle(ok=True) records "the effect fn
+returned normally" — it NEVER means "the external world verified". When a
+fn's response is lost before its external commit lands, workers must
+settle(outcome="unknown"): the row returns to pending with backoff instead
+of silently claiming done while the world holds no effect. Redelivery
+after crash-before-settle duplicates external effects unless execution is
+guarded — use execute_effect_guarded(), which wraps fn in the outbox's
+ReceiptCache keyed on the effect receipt_key (default posture).
 """
 
 from __future__ import annotations
@@ -74,6 +83,12 @@ PENDING = "pending"
 IN_FLIGHT = "in_flight"
 DONE = "done"
 RETIRED = "retired"
+
+# Issue #233 tri-state settle outcomes.
+OUTCOME_OK = "ok"
+OUTCOME_FAILED = "failed"
+OUTCOME_UNKNOWN = "unknown"
+SETTLE_OUTCOMES = (OUTCOME_OK, OUTCOME_FAILED, OUTCOME_UNKNOWN)
 
 
 class ReceiptReplayed(Exception):
@@ -291,20 +306,41 @@ class OutboxStore:
     def settle(
         self,
         effect_id: int,
-        ok: bool,
+        ok: bool | None = None,
         error: str | None = None,
         backoff_seconds: float = 0.0,
+        outcome: str | None = None,
     ) -> None:
-        # Persisted backoff: a failed effect returns to pending with
+        # Issue #233 tri-state settle. ok=True is the legacy two-state form
+        # and means "the effect fn returned normally" — never "the external
+        # world verified". outcome overrides ok when given and must be one
+        # of SETTLE_OUTCOMES:
+        #   "ok"      -> row done (fn returned)
+        #   "failed"  -> row pending with persisted backoff (known failure)
+        #   "unknown" -> row pending with persisted backoff; the external
+        #                effect state could not be observed (response lost
+        #                before commit). Marking done here would record a
+        #                claim the world does not back — requeue instead.
+        # Persisted backoff: a requeued effect returns to pending with
         # available_at in the future — never an in-memory retry timer.
+        if outcome is None:
+            if ok is None:
+                raise ValueError("settle requires ok (bool) or outcome (SETTLE_OUTCOMES)")
+            outcome = OUTCOME_OK if ok else OUTCOME_FAILED
+        elif outcome not in SETTLE_OUTCOMES:
+            raise ValueError(
+                f"invalid settle outcome: {outcome!r} (expected one of {SETTLE_OUTCOMES})"
+            )
         now = self._clock()
-        if ok:
+        if outcome == OUTCOME_OK:
             self._conn.execute(
                 "UPDATE outbox SET status = ?, updated_at = ? WHERE id = ?",
                 (DONE, now, effect_id),
             )
             logger.info("effect done id=%s", effect_id)
             return
+        if outcome == OUTCOME_UNKNOWN and error is None:
+            error = "outcome unknown: external effect state not verified"
         available_at = now + max(0.0, backoff_seconds)
         self._conn.execute(
             "UPDATE outbox SET status = ?, available_at = ?, last_error = ?, updated_at = ? "
@@ -312,7 +348,7 @@ class OutboxStore:
             (PENDING, available_at, error, now, effect_id),
         )
         logger.warning(
-            "effect failed id=%s backoff=%.1fs error=%s", effect_id, backoff_seconds, error
+            "effect %s id=%s backoff=%.1fs error=%s", outcome, effect_id, backoff_seconds, error
         )
 
     # -------------------------------------------------- startup reconcile
@@ -385,3 +421,28 @@ class OutboxStore:
             "SELECT COUNT(*) AS n FROM outbox WHERE status = ?", (PENDING,)
         ).fetchone()
         return int(row["n"])
+
+
+def execute_effect_guarded(
+    store: OutboxStore,
+    effect: Effect,
+    fn: Callable[..., Any],
+    *args: Any,
+    **kwargs: Any,
+) -> tuple[Any, bool]:
+    # Issue #233 Gap 2 default posture: run the effect fn under the outbox's
+    # ReceiptCache keyed on the effect's receipt_key. A crash between the
+    # external commit and settle() leaves a recorded receipt, so the
+    # lease-expiry redelivery replays the receipt instead of re-running fn —
+    # the external effect commits exactly once without consumer-side wiring.
+    # Recommended flow:
+    #   effect = store.claim_next()
+    #   try:
+    #       result, replayed = execute_effect_guarded(store, effect, fn)
+    #       store.settle(effect.id, outcome="ok")
+    #   except Exception as exc:
+    #       store.settle(effect.id, outcome="failed", error=str(exc), backoff_seconds=...)
+    # If fn returns but the worker cannot observe whether the external commit
+    # landed, settle(outcome="unknown") requeues with backoff instead of
+    # marking done (Gap 1).
+    return store.record_command(effect.receipt_key, "outbox-effect", fn, *args, **kwargs)
