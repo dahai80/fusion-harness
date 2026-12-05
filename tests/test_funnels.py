@@ -134,9 +134,7 @@ async def test_run_tool_preserves_typed_failure_without_error_prefix():
         return _TypedResult(success=False, text="not completed")
 
     funnel = _allowed_funnel()
-    result_str, is_error = await funnel.run_tool(
-        _ToolContext(), "echo_tool", {"x": 1}, execute
-    )
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
     assert result_str == "not completed"
     assert is_error is True
     events = funnel.lifecycle.replay(session_id="typed-result")
@@ -151,9 +149,7 @@ async def test_run_tool_preserves_typed_success_with_error_prefix():
         return _TypedResult(success=True, text="Error: harmless label")
 
     funnel = _allowed_funnel()
-    result_str, is_error = await funnel.run_tool(
-        _ToolContext(), "echo_tool", {"x": 1}, execute
-    )
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
     assert result_str == "Error: harmless label"
     assert is_error is False
     events = funnel.lifecycle.replay(session_id="typed-result")
@@ -168,9 +164,7 @@ async def test_run_tool_ignores_non_boolean_success_field():
         return _TypedResult(success="false", text="ordinary output")
 
     funnel = _allowed_funnel()
-    result_str, is_error = await funnel.run_tool(
-        _ToolContext(), "echo_tool", {"x": 1}, execute
-    )
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
     assert result_str == "ordinary output"
     assert is_error is False
 
@@ -181,9 +175,7 @@ async def test_run_tool_preserves_none_result_behavior():
         return None
 
     funnel = _allowed_funnel()
-    result_str, is_error = await funnel.run_tool(
-        _ToolContext(), "echo_tool", {"x": 1}, execute
-    )
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
     assert result_str == "None"
     assert is_error is False
 
@@ -194,9 +186,7 @@ async def test_run_tool_executor_exception_preserves_error_outcome():
         raise RuntimeError("boom")
 
     funnel = _allowed_funnel()
-    result_str, is_error = await funnel.run_tool(
-        _ToolContext(), "echo_tool", {"x": 1}, execute
-    )
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
     assert result_str == "Error: boom"
     assert is_error is True
     events = funnel.lifecycle.replay(session_id="typed-result")

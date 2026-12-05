@@ -25,8 +25,7 @@ Version: 1.0 (matches fusion-harness 0.2.0) — the behavior every runtime built
 6. execute, then **lifecycle** `tool.after` + hooks `POST_TOOL_USE` / `TOOL_DENY`
 
 Rules:
-- A denied call never reaches the executor.
-- `ToolFunnel.run_tool()` preserves an executor result object's exact boolean `success` field: `success=False` produces `is_error=True`, and `success=True` produces `is_error=False`, regardless of display text. Results without an exact boolean field retain the legacy `Error:` string-prefix classification. This is executor-reported execution status, not proof that the requested external world-state effect occurred.
+- A denied call never reaches the executor. `ToolFunnel.run_tool()` preserves an executor result object's exact boolean `success` field: `success=False` produces `is_error=True`; `success=True` produces `is_error=False`, regardless of display text. Other results retain legacy `Error:` prefix classification. This is executor-reported execution status, not proof that the requested external world-state effect occurred.
 - Enforcement is **fail-closed by default** (since 0.2.0, issue #1): a funnel without a wired permission engine denies every tool call. Opt-out is explicit and loud (see §5).
 - `LLMFunnel` applies the same budget gate to LLM calls (`pre_llm`/`post_llm` accounting, lifecycle events on threshold crossings).
 - `LifecycleBus` is the event spine: per-session ring buffer, optional JSONL persistence, sync subscriber callbacks.
