@@ -614,7 +614,11 @@ class ToolFunnel:
         except Exception as e:
             result = f"Error: {e}"
         result_str = str(result)
-        is_error = result_str.startswith("Error:")
+        result_success = getattr(result, "success", None)
+        if type(result_success) is bool:
+            is_error = not result_success
+        else:
+            is_error = result_str.startswith("Error:")
         self._executions += 1
         # Issue #147 (S2): tool results are untrusted-origin content by
         # definition — scan deterministically, flag exposure for the
