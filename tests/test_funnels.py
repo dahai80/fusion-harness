@@ -189,6 +189,23 @@ async def test_run_tool_preserves_none_result_behavior():
 
 
 @pytest.mark.asyncio
+async def test_run_tool_executor_exception_preserves_error_outcome():
+    async def execute(args):
+        raise RuntimeError("boom")
+
+    funnel = _allowed_funnel()
+    result_str, is_error = await funnel.run_tool(
+        _ToolContext(), "echo_tool", {"x": 1}, execute
+    )
+    assert result_str == "Error: boom"
+    assert is_error is True
+    events = funnel.lifecycle.replay(session_id="typed-result")
+    tool_after = [event for event in events if event.event == "tool_after"]
+    assert len(tool_after) == 1
+    assert tool_after[0].payload["is_error"] is True
+
+
+@pytest.mark.asyncio
 async def test_run_tool_blocked_returns_error(monkeypatch):
     monkeypatch.delenv("FUSION_FUNNEL_PERMISSIONS", raising=False)
     monkeypatch.delenv("FUSION_FUNNEL_REQUIRE_PERMISSIONS", raising=False)
