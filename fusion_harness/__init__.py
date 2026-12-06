@@ -151,6 +151,18 @@ from fusion_harness.scoped_permissions import (
     ScopedPermissionEngine,
     ScopedPermissionError,
 )
+from fusion_harness.scope_statement import (
+    ScopeStatement,
+    decision_record,
+    derive_scope,
+)
+from fusion_harness.differential import (
+    ReplayCase,
+    ReplaySurface,
+    mutate_case,
+    run_differential,
+    run_mutation_suite,
+)
 from fusion_harness.dag_node import (
     BaseNode,
     NodeRegistry,
@@ -381,6 +393,14 @@ __all__ = [
     "ScopedPermission",
     "ScopedPermissionEngine",
     "ScopedPermissionError",
+    "ScopeStatement",
+    "derive_scope",
+    "decision_record",
+    "ReplayCase",
+    "ReplaySurface",
+    "mutate_case",
+    "run_differential",
+    "run_mutation_suite",
     "SandboxRunner",
     "SandboxExecRunner",
     "LifecycleBus",
