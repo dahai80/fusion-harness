@@ -194,6 +194,34 @@ class CompactionConfig:
         return self.context_window - self.manual_buffer
 
 
+ANCHOR_TAG = "[Task anchor"
+
+
+def build_anchor_block(messages: list[dict], direction: str | None = None) -> str | None:
+    """Verbatim task/direction anchor for compaction outputs (issue #236,
+    arXiv 2611.38421): a summarizing compactor made agents abandon their
+    pre-compaction solution direction; a transparent compaction that
+    preserves it continues it significantly more often. The block copies
+    the transcript's task statement (first user message) and current
+    solution direction BYTE-IDENTICAL — never paraphrased, never
+    summarized. `direction` overrides the default (last user message) so
+    consumers that know the operative direction explicitly can pin it.
+    Returns None when no user content exists (nothing to anchor)."""
+    users = [
+        str(m.get("content") or "")
+        for m in messages
+        if m.get("role") == "user" and str(m.get("content") or "").strip()
+    ]
+    if not users:
+        return None
+    parts = [ANCHOR_TAG + " — verbatim, never paraphrase]", users[0]]
+    tail = str(direction or "").strip() or (users[-1] if len(users) > 1 else "")
+    if tail:
+        parts.append("[Current direction — verbatim]")
+        parts.append(tail)
+    return "\n".join(parts)
+
+
 class Compactor:
     def __init__(
         self,
@@ -429,6 +457,7 @@ class Compactor:
         messages: list[dict],
         level: str = "warning",
         summarize=None,
+        anchor_direction: str | None = None,
     ) -> list[dict]:
         logger.info("compaction phase=1 trigger level=%s", level)
         # Issue #88: gateway-wired sync compact() also routes summarization
@@ -488,6 +517,16 @@ class Compactor:
         if level != "none" and rl.non_empty():
             msgs = self._inject_retention(msgs, rl)
             logger.info("compaction phase=5 retention injected")
+        if level != "none":
+            anchor = build_anchor_block(messages, direction=anchor_direction)
+            if anchor is not None and not any(
+                str(m.get("content") or "").startswith(ANCHOR_TAG) for m in msgs
+            ):
+                lead = 0
+                while lead < len(msgs) and msgs[lead].get("role") == "system":
+                    lead += 1
+                msgs = msgs[:lead] + [{"role": "system", "content": anchor}] + msgs[lead:]
+                logger.info("compaction anchor injected at=%d chars=%d", lead, len(anchor))
         logger.info(
             "compact level=%s before_msgs=%d after_msgs=%d before_tok=%d after_tok=%d",
             level,

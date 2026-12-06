@@ -96,9 +96,80 @@ class ToolAvailabilityState:
         return set(self._available)
 
 
+def prefix_regression_report(
+    turn_requests: Sequence[Dict[str, Any]],
+    tool_defs: Sequence[Dict[str, Any]],
+    invoked_tools: Sequence[str],
+) -> Dict[str, Any]:
+    """Meta-test oracle (issue #235, HarnessTax arXiv 2612.05657): replay a
+    multi-turn session's provider-bound requests and report cache-tax
+    violations. Each request is a dict {system, tools, history} where
+    `system` is the system-prompt string, `tools` the ordered tool
+    definitions sent that turn, and `history` the retained message list.
+
+    Checks, per turn N > 0:
+    - the rendered prefix (system + tool schemas + history) is a strict
+      byte-stable prefix-extension of turn N-1's (no mid-sequence edits,
+      no reordering — rewriting prompt prefixes invalidates KV-caches,
+      git-harness arXiv 2611.40368);
+    - tool definitions present in `tool_defs` but never invoked across
+      the session are listed as tax candidates (harnesses re-send
+      definitions the model never calls).
+
+    Deterministic, pure stdlib, zero model calls. Returns
+    {unstable_turns, unstable_reasons, unused_tool_defs, masked_ok}.
+    """
+
+    def _render(req: Dict[str, Any]) -> str:
+        tools = req.get("tools") or tool_defs
+        parts = [str(req.get("system", ""))]
+        for tool in tools:
+            name = tool.get("name") or tool.get("function", {}).get("name") or ""
+            parts.append("%s=%s" % (name, tool.get("schema_json", "")))
+        for msg in req.get("history") or []:
+            parts.append("%s:%s" % (msg.get("role", ""), msg.get("content", "")))
+        return "\n".join(parts)
+
+    unstable_turns: List[int] = []
+    unstable_reasons: List[str] = []
+    prev = _render(turn_requests[0]) if turn_requests else ""
+    for i, req in enumerate(turn_requests):
+        cur = _render(req)
+        if i == 0:
+            prev = cur
+            continue
+        if not cur.startswith(prev):
+            cut = next(
+                (k for k in range(min(len(cur), len(prev))) if cur[k] != prev[k]),
+                min(len(cur), len(prev)),
+            )
+            unstable_turns.append(i)
+            unstable_reasons.append(
+                "turn %d rewrote prefix at byte %d (prev len %d, cur len %d)"
+                % (i, cut, len(prev), len(cur))
+            )
+            logger.warning("cache prefix regression turn=%d byte=%d", i, cut)
+        prev = cur
+    invoked = set(invoked_tools)
+    unused = [
+        (t.get("name") or t.get("function", {}).get("name") or "")
+        for t in tool_defs
+        if (t.get("name") or t.get("function", {}).get("name") or "") not in invoked
+    ]
+    if unused:
+        logger.info("unused tool definitions (tax candidates): %s", unused)
+    return {
+        "unstable_turns": unstable_turns,
+        "unstable_reasons": unstable_reasons,
+        "unused_tool_defs": unused,
+        "masked_ok": not unstable_turns,
+    }
+
+
 __all__ = [
     "assert_stable_prefix",
     "check_append_only",
     "mask_tools",
+    "prefix_regression_report",
     "ToolAvailabilityState",
 ]
