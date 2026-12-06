@@ -166,10 +166,138 @@ def prefix_regression_report(
     }
 
 
+DEFAULT_CHARS_PER_TOKEN = 4
+
+
+def estimate_context_tokens(
+    messages: Sequence[Dict[str, Any]], chars_per_token: int = DEFAULT_CHARS_PER_TOKEN
+) -> int:
+    """Deterministic token estimate over message contents (incl. tool-call
+    arguments); chars/4 heuristic, no tokenizer dependency."""
+    chars = 0
+    for msg in messages:
+        content = msg.get("content") or ""
+        chars += len(content if isinstance(content, str) else str(content))
+        for tc in msg.get("tool_calls") or []:
+            fn = tc.get("function", {})
+            chars += len(str(fn.get("name", ""))) + len(str(fn.get("arguments", "")))
+    return chars // chars_per_token if chars_per_token > 0 else chars
+
+
+def compaction_placement_report(
+    before: List[Dict[str, Any]],
+    after: List[Dict[str, Any]],
+    chars_per_token: int = DEFAULT_CHARS_PER_TOKEN,
+) -> Dict[str, Any]:
+    """Cache-aware compaction-placement check (issue #254, arXiv 2610.28577):
+    a compaction that rewrites a MIDDLE segment of a cached trajectory
+    invalidates the KV cache for every later turn even when content survives —
+    token savings get repaid as full recomputation. Suffix-local compaction
+    keeps the cached head byte-identical and replaces the tail with fresh
+    (non-original) content; only the unavoidable re-prefill of the new tail
+    remains.
+
+    Suffix-local iff, after the common message prefix, `after` contains NO
+    verbatim original message from the rewritten zone — splicing kept recent
+    rounds or retained excerpts after the rewrite point shifts their positions
+    and re-poisons their cache exactly like a rewrite, so it is flagged as a
+    mid-prefix rewrite with its invalidation cost. Deterministic, pure stdlib.
+    Returns placement flags plus the paired cost report: token_savings
+    (context-size reduction) alongside invalidation_tokens (original tokens
+    whose cached KV is destroyed) and net_savings — the compactor cannot claim
+    savings repaid as recompute.
+    """
+    k = 0
+    while k < len(before) and k < len(after) and before[k] == after[k]:
+        k += 1
+    s = 0
+    while (
+        s < len(before) - k
+        and s < len(after) - k
+        and before[len(before) - 1 - s] == after[len(after) - 1 - s]
+    ):
+        s += 1
+    original_tail_keys = {str(m) for m in before[k:]}
+    mid_rewrite = any(str(m) in original_tail_keys for m in after[k:])
+    suffix_local = not mid_rewrite
+    before_tokens = estimate_context_tokens(before, chars_per_token)
+    after_tokens = estimate_context_tokens(after, chars_per_token)
+    head_tokens = estimate_context_tokens(before[:k], chars_per_token)
+    savings = before_tokens - after_tokens
+    invalidation = before_tokens - head_tokens
+    report = {
+        "prefix_intact_msgs": k,
+        "suffix_kept_msgs": s,
+        "rewrite_start": k,
+        "suffix_local": suffix_local,
+        "mid_prefix_rewrite": mid_rewrite,
+        "original_tokens": before_tokens,
+        "compacted_tokens": after_tokens,
+        "token_savings": savings,
+        "invalidation_tokens": invalidation,
+        "net_savings": savings - invalidation,
+        "cache_ok": suffix_local,
+    }
+    if mid_rewrite:
+        logger.warning(
+            "mid-prefix compaction rewrite start=%d invalidation=%dtok savings=%dtok",
+            k,
+            invalidation,
+            savings,
+        )
+    else:
+        logger.info(
+            "suffix-local compaction start=%d invalidation=%dtok savings=%dtok",
+            k,
+            invalidation,
+            savings,
+        )
+    return report
+
+
+class CompactionPlacementTracker:
+    """Per-session compaction boundary log (issue #254): records where each
+    compaction landed and validates suffix-locality on every placement
+    check. A mid-prefix rewrite — any original message spliced after the
+    rewrite point — is logged as a warning and flagged in the report, never
+    silently repaired."""
+
+    def __init__(self, chars_per_token: int = DEFAULT_CHARS_PER_TOKEN) -> None:
+        self._chars_per_token = chars_per_token
+        self._boundaries: Dict[str, List[Dict[str, Any]]] = {}
+
+    def record(self, session_id: str, rewrite_start: int, total_msgs: int) -> None:
+        self._boundaries.setdefault(session_id, []).append(
+            {"rewrite_start": rewrite_start, "total_msgs": total_msgs}
+        )
+        logger.info(
+            "compaction boundary recorded session=%s start=%d total=%d",
+            session_id,
+            rewrite_start,
+            total_msgs,
+        )
+
+    def boundaries(self, session_id: str) -> List[Dict[str, Any]]:
+        return list(self._boundaries.get(session_id, []))
+
+    def check(
+        self, session_id: str, before: List[Dict[str, Any]], after: List[Dict[str, Any]]
+    ) -> Dict[str, Any]:
+        report = compaction_placement_report(before, after, self._chars_per_token)
+        report["session"] = session_id
+        report["boundaries"] = self.boundaries(session_id)
+        self.record(session_id, report["rewrite_start"], len(before))
+        return report
+
+
 __all__ = [
     "assert_stable_prefix",
     "check_append_only",
     "mask_tools",
     "prefix_regression_report",
+    "estimate_context_tokens",
+    "compaction_placement_report",
+    "CompactionPlacementTracker",
+    "DEFAULT_CHARS_PER_TOKEN",
     "ToolAvailabilityState",
 ]
