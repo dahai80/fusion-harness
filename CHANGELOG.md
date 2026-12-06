@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.43.0
+version: 0.44.0
 updated: 2026-12-06
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,16 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.44.0 (2026-12-06)
+
+### Added
+
+- Cache prefix regression meta-test + unused tool-def report (#235, fixes #235): `cache_discipline.prefix_regression_report(turn_requests, tool_defs, invoked_tools)` replays consecutive turn requests byte-for-byte — an unstable prefix (rewritten system prompt, edited history, reordered tool list) is flagged with the exact byte offset where the rewrite begins, and tool definitions never invoked in the session are reported as cache-tax candidates.
+- Verbatim task/direction anchor + continuity metric (#236, fixes #236): `compactor.build_anchor_block(messages, direction)` pins the initiating task text and current direction verbatim into a `[Task anchor — verbatim, never paraphrase]` system block injected after the leading system messages on every compact level; `bench/compaction_eval.run_continuity_eval(...)` scores task/direction character survival across anchor vs summary-only arms.
+- Explicit scope derivation from the initiating request (#237, fixes #237): `scope_statement.derive_scope(request_text)` extracts the authorization scope the request actually grants (files, dirs, command classes, network targets); `ScopeStatement.decide` never silently approves out-of-scope actions (ask, or deny for destructive classes) and cites the matched scope rule; `decision_record(...)` attaches scope + verdict to auto-mode permission records with rank-narrowing (the engine verdict is never widened past scope).
+- Differential replay across interception surfaces + mutation checks (#238, fixes #238): `differential.run_differential(cases, surfaces)` replays one shared case vector through every policy interception surface and reports divergent cases; `mutate_case` / `run_mutation_suite` add negated-boolean, dropped-field, and integer-coercion mutants, flagging partial coercion sensitivity (a surface flipping on the coerced value while others don't) instead of passing manual inspection.
+- Cleanup-ownership contract per lifetime class (#239, fixes #239): `resource_lifetime.LIFETIME_CLASSES` classifies every created resource as `finite` (expiry owns reclamation; `expiry_at` mandatory) / `manual` (cancel without a named owner raises) / `default` (registry reclaims on cancel); `ResourceRegistry.register(pending_label=...)` + `cancel_pending(label)` cover the id-unknown trap — cancel between backend acceptance and ID delivery still yields an explicit `OwnershipDecision` for every class; `resolve_pending` binds delivered IDs; `sweep_expired` reclaims finite resources.
 
 ## 0.43.0 (2026-12-06)
 
