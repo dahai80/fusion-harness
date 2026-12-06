@@ -10,14 +10,20 @@ measures +9.4% success from better role specification).
 """
 
 import logging
+import os
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
 
 class SpawnBriefError(TypeError):
     """Raised when a spawn brief is incomplete or malformed (fail visibly)."""
+
+
+class FanoutCapError(SpawnBriefError):
+    """Raised when a spawn brief's requested workers exceed the effort-tier
+    cap and FUSION_HARNESS_FANOUT_ENFORCE=1 (fail-loud enforcement mode)."""
 
 
 REQUIRED_FIELDS = (
@@ -95,6 +101,26 @@ def validate_brief(brief: Any) -> List[str]:
     tier = getattr(brief, "model_tier", "")
     if tier not in ("",) + MODEL_TIERS:
         errors.append("model_tier %r not in %r or empty" % (tier, list(MODEL_TIERS)))
+    # Issue #252: effort-tier cap enforcement. Default OFF (advisory warnings
+    # only, unchanged behavior); FUSION_HARNESS_FANOUT_ENFORCE=1 fails loud.
+    if not errors and fanout_enforce_enabled():
+        decision = enforce_fanout(brief)
+        if not decision.allowed:
+            logger.warning(
+                "fanout cap exceeded tier=%s workers_allowed=%s workers_requested=%d",
+                decision.tier.name if decision.tier else "?",
+                decision.tier.workers if decision.tier else "?",
+                int(getattr(brief, "concurrency", 1) or 1),
+            )
+            raise FanoutCapError(
+                "fanout cap: tier %s allows %d workers, brief requests %d (%s)"
+                % (
+                    decision.tier.name if decision.tier else "?",
+                    decision.tier.workers if decision.tier else 0,
+                    int(getattr(brief, "concurrency", 1) or 1),
+                    decision.reason,
+                )
+            )
     return errors
 
 
@@ -198,17 +224,54 @@ class EffortTierConfig:
         return tier
 
 
+# Issue #252: effort tiers were encoded (resolve above) but never enforced —
+# every spawn site ignored the cap. enforce_fanout is the pure decision;
+# validate_brief is the single chokepoint that applies it.
+@dataclass
+class FanoutDecision:
+    tier: Optional[EffortTier]
+    allowed: bool
+    reason: str
+
+
+FANOUT_ENFORCE_ENV = "FUSION_HARNESS_FANOUT_ENFORCE"
+
+
+def fanout_enforce_enabled() -> bool:
+    return os.environ.get(FANOUT_ENFORCE_ENV) == "1"
+
+
+def enforce_fanout(brief: Any, config: Optional[EffortTierConfig] = None) -> FanoutDecision:
+    cfg = config or EffortTierConfig()
+    calls = int((getattr(brief, "metadata", None) or {}).get("estimated_tool_calls", 0) or 0)
+    requested = int(getattr(brief, "concurrency", 1) or 1)
+    if calls <= 0:
+        # No effort estimate in the brief: nothing to resolve a tier from,
+        # the call stays advisory-only (fanout_warnings band checks).
+        return FanoutDecision(
+            None, True, "no estimated_tool_calls in brief metadata — advisory only"
+        )
+    tier = cfg.resolve(calls)
+    allowed = requested <= tier.workers
+    return FanoutDecision(tier, allowed, tier.reason)
+
+
 __all__ = [
     "FANOUT_COMPLEX_MAX",
+    "FANOUT_ENFORCE_ENV",
     "FANOUT_HARD_MAX",
     "FANOUT_SIMPLE_MAX",
     "MODEL_TIERS",
     "MULTI_AGENT_TOKEN_MULTIPLIER",
     "TOKEN_MULTIPLIER_WARNING",
+    "FanoutCapError",
+    "FanoutDecision",
     "SpawnBrief",
     "SpawnBriefError",
     "validate_brief",
     "brief_from_event",
+    "enforce_fanout",
+    "fanout_enforce_enabled",
     "fanout_warnings",
     "EffortTier",
     "EffortTierConfig",
