@@ -169,6 +169,10 @@ from fusion_harness.resource_lifetime import (
     OwnershipDecision,
     ResourceRegistry,
 )
+from fusion_harness.termination_guard import (
+    TerminationGuard,
+    StopDecisionRecord,
+)
 from fusion_harness.dag_node import (
     BaseNode,
     NodeRegistry,
@@ -411,6 +415,8 @@ __all__ = [
     "LifetimeError",
     "OwnershipDecision",
     "ResourceRegistry",
+    "TerminationGuard",
+    "StopDecisionRecord",
     "SandboxRunner",
     "SandboxExecRunner",
     "LifecycleBus",
