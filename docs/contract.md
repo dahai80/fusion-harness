@@ -23,7 +23,6 @@ Version: 1.0 (matches fusion-harness 0.2.0) — the behavior every runtime built
 4. **safety gateway** (legacy evaluator hook point) — `block` denies, `requires_approval` defers
 5. **budget** — token budget exhausted denies
 6. execute, then **lifecycle** `tool.after` + hooks `POST_TOOL_USE` / `TOOL_DENY`
-
 Rules:
 - A denied call never reaches the executor.
 - Enforcement is **fail-closed by default** (since 0.2.0, issue #1): a funnel without a wired permission engine denies every tool call. Opt-out is explicit and loud (see §5).
@@ -67,17 +66,14 @@ Rules:
 | `FUSION_HOOKS_ALLOW_COMMAND=1` | unset | Enables command-type hooks |
 | `FUSION_HOOK_MAX_MS` | `50` | Per-fire hook chain budget |
 | `FUSION_COMPACT_MLX=0` | enabled | Disables LLM summarization (deterministic only) |
-
 Breaking default change in 0.2.0: enforcement flipped from opt-in (`FUSION_FUNNEL_REQUIRE_PERMISSIONS=1` to enable) to opt-out. Operators running headless must set `FUSION_FUNNEL_PERMISSIONS=off` (or `FUSION_FUNNEL_REQUIRE_PERMISSIONS=0`).
 ## 6. Segmented Tool Pipeline (0.3.0, issue #5)
 `ToolPipeline.run()` is an alternative admission+execution spine to `ToolFunnel.admit()` — segmented with ordering invariants:
-
 1. **pre-execute** waterfall: `pre_hook` (rewrite args / raise `PipelineBlocked`), then `permission_engine.evaluate` (deny short-circuits before guards; ask sets approval-required)
 2. **monotonic guards**: identity-protected — stored as an immutable tuple with no setter or extension API; run unconditionally after the waterfall; a guard deny is final; a raising or invalid-verdict guard fails closed
 3. **one-shot fail-closed approval**: absent responder, unanswerable responder (`None` answer), or raising responder = deny, executor never invoked; never retried
 4. **around-dispatch**: timeout (`timeout_s`) + retry (`retries`) around the executor (sync or async)
 5. **post-execute** waterfall: accept / replace (return a new `ToolResult`) / block (raise `PipelineBlocked`)
-
 Contract rules:
 - The emitted final `ToolResult` is a frozen dataclass — mutation raises `FrozenInstanceError`.
 - `run(approver=...)` is the per-call responder (overrides the instance attr); shared pipelines are safe under concurrent admits.
@@ -133,7 +129,6 @@ Structural domain separation: **durable** events are `session_log.SessionEvent`;
 - `MCPStdioClient` (line-delimited JSON-RPC over a spawned server process) and `MCPStreamHttpClient` (Streamable-HTTP: JSON-RPC POST, JSON or SSE response, `Mcp-Session-Id` continuity) expose the same surface: `start() -> list_tools() -> call_tool() -> stop()`.
 - `MCPTool.funnel_name` is `mcp__<server>__<tool>`; `MCPToolSource` adapts one server's tools into the funnel registry. Permission rules match the namespaced names like any native tool — an MCP tool gains no new privilege surface, and a denied `tools/call` never reaches the server.
 ## 17. Orchestration Primitives (0.10.0)
-
 - `BackgroundPool(runner).spawn(spec, agent_fn) -> Task` + `collect() -> [SubagentResult]`; `ParallelTeam(runner).run(specs, agent_fn) -> [SubagentResult]` fans out concurrently. Both are thin concurrency shapes over `SubagentRunner` — summary-only return, mode narrowing, and budget isolation are inherited, never re-implemented.
 - One member failing never cancels siblings; failures come back as `status="failed"` results. Workflow/DAG orchestration stays consumer-side (fusion-cowork owns the DAG engine); anything needing model judgment stays consumer-side.
 - `ParallelTeam(runner, phase_evaluator=...)` (0.26.0, issue #133): after the member phase, the opt-in evaluator receives the results; a falsy verdict, `{"ok": false, "reason": ...}` dict, or evaluator exception marks surviving member outcomes `blocked` and emits `team_evaluator_block` {verdict, blocked, failed}. Fail-safe — never re-raised; unwired = no model call, no change.
