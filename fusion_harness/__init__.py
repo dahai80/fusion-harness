@@ -121,7 +121,12 @@ from fusion_harness.artifact_channel import (
     SummaryInjector,
     WorkerDelivery,
 )
-from fusion_harness.cache_discipline import mask_tools
+from fusion_harness.cache_discipline import (
+    CompactionPlacementTracker,
+    compaction_placement_report,
+    estimate_context_tokens,
+    mask_tools,
+)
 from fusion_harness.playbook import (
     Playbook,
     PlaybookOp,
@@ -383,6 +388,9 @@ __all__ = [
     "Playbook",
     "PlaybookOp",
     "mask_tools",
+    "CompactionPlacementTracker",
+    "compaction_placement_report",
+    "estimate_context_tokens",
     "TeamMember",
     "TeamDefinition",
     "TeamDefError",
