@@ -1,0 +1,79 @@
+"""Cache-discipline meta-test (issue #235, HarnessTax arXiv 2612.05657).
+
+Replays a multi-turn session's provider-bound prefix (system prompt +
+tool definitions + retained history) through the funnel-equivalent
+stages and asserts byte-stable append-only growth. Any stage that
+rewrites an earlier prefix byte must be flagged; tool definitions never
+invoked across the sampled session are reported as tax candidates.
+Deterministic, zero model calls.
+"""
+
+import logging
+
+from fusion_harness.cache_discipline import prefix_regression_report
+
+logging.getLogger().setLevel(logging.CRITICAL)
+
+TOOLS = [
+    {"name": "read_file", "schema_json": '{"path":"string"}'},
+    {"name": "write_file", "schema_json": '{"path":"string","body":"string"}'},
+    {"name": "grep", "schema_json": '{"pattern":"string"}'},
+]
+
+
+def _turn(system, history, tools=None):
+    return {"system": system, "tools": tools or TOOLS, "history": history}
+
+
+def _append_only_session():
+    sys_prompt = "You are the fusion kernel. Tools follow."
+    turn0 = _turn(sys_prompt, [{"role": "user", "content": "read the config"}])
+    turn1 = _turn(
+        sys_prompt,
+        turn0["history"]
+        + [{"role": "assistant", "content": "reading"}, {"role": "user", "content": "now grep"}],
+    )
+    turn2 = _turn(
+        sys_prompt,
+        turn1["history"] + [{"role": "assistant", "content": "grepped"}],
+    )
+    return [turn0, turn1, turn2]
+
+
+def test_stable_append_only_session_passes():
+    report = prefix_regression_report(_append_only_session(), TOOLS, ["read_file", "grep"])
+    assert report["unstable_turns"] == []
+    assert report["masked_ok"] is True
+
+
+def test_rewritten_prefix_byte_is_flagged():
+    session = _append_only_session()
+    session[2]["system"] = "You are the fusion kernel v2. Tools follow."
+    report = prefix_regression_report(session, TOOLS, ["read_file"])
+    assert report["unstable_turns"] == [2]
+    assert report["unstable_reasons"] and "rewrote prefix" in report["unstable_reasons"][0]
+
+
+def test_mid_sequence_history_edit_is_flagged():
+    session = _append_only_session()
+    session[2]["history"][0] = {"role": "user", "content": "read the config NOW"}
+    report = prefix_regression_report(session, TOOLS, ["read_file"])
+    assert 2 in report["unstable_turns"]
+
+
+def test_reordered_tool_list_is_flagged():
+    session = _append_only_session()
+    session[1]["tools"] = list(reversed(TOOLS))
+    report = prefix_regression_report(session, TOOLS, ["read_file"])
+    assert 1 in report["unstable_turns"]
+
+
+def test_unused_tool_defs_reported_as_tax_candidates():
+    report = prefix_regression_report(_append_only_session(), TOOLS, ["read_file"])
+    assert sorted(report["unused_tool_defs"]) == ["grep", "write_file"]
+
+
+def test_empty_session_is_neutral():
+    report = prefix_regression_report([], TOOLS, [])
+    assert report["unstable_turns"] == []
+    assert sorted(report["unused_tool_defs"]) == sorted(t["name"] for t in TOOLS)
