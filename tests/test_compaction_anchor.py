@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bench"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from bench.compaction_eval import run_continuity_eval  # noqa: E402
 from fusion_harness.compactor import (  # noqa: E402
