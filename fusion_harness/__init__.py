@@ -163,6 +163,12 @@ from fusion_harness.differential import (
     run_differential,
     run_mutation_suite,
 )
+from fusion_harness.resource_lifetime import (
+    LIFETIME_CLASSES,
+    LifetimeError,
+    OwnershipDecision,
+    ResourceRegistry,
+)
 from fusion_harness.dag_node import (
     BaseNode,
     NodeRegistry,
@@ -401,6 +407,10 @@ __all__ = [
     "mutate_case",
     "run_differential",
     "run_mutation_suite",
+    "LIFETIME_CLASSES",
+    "LifetimeError",
+    "OwnershipDecision",
+    "ResourceRegistry",
     "SandboxRunner",
     "SandboxExecRunner",
     "LifecycleBus",
