@@ -7,14 +7,21 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.42.0
-updated: 2026-12-02
+version: 0.43.0
+updated: 2026-12-06
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.43.0 (2026-12-06)
+
+### Fixed
+
+- Typed tool outcomes preserved (#232): `ToolFunnel.run_tool` keeps an executor result object's exact boolean `success` attribute before stringification, and `tool_after.payload["is_error"]` stays aligned with the returned boolean. Legacy display-text classification for plain strings, non-boolean `success`, and `None` unchanged.
+- Outbox tri-state settle + guarded redelivery (#234, fixes #233): `OutboxStore.settle(outcome=...)` accepts `ok` / `failed` / `unknown` (`SETTLE_OUTCOMES`; legacy `ok: bool` maps unchanged) — `unknown` (response lost before the external commit could be observed) requeues as `pending` with persisted backoff and records `outcome unknown: external effect state not verified`, never marking `done` without world evidence. `execute_effect_guarded(store, effect, fn, ...)` runs the effect fn under the outbox `ReceiptCache` keyed on the effect's `receipt_key`, so lease-expiry redelivery replays the recorded receipt instead of re-committing the external effect.
 
 ## 0.42.0 (2026-12-02)
 
