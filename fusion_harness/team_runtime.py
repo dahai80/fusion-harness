@@ -227,6 +227,9 @@ class TeamRuntime:
         self._task_seq = 0
         self._inboxes: Dict[str, List[Dict[str, Any]]] = {m.name: [] for m in definition.members}
         self._supplement_queues: Dict[str, Any] = {}
+        # Issue dahai80/fusion-agent-studio#859: lifetime token spend per
+        # member name, enforced against TeamMember.budget_tokens.
+        self._member_spent: Dict[str, int] = {}
         # Issue #101 phase 2: selector proposes the per-step send set, the
         # wired budget (same duck type LLMFunnel consumes) disposes. OFF by
         # default — broadcast behavior is unchanged when disabled.
@@ -524,6 +527,21 @@ class TeamRuntime:
                 "orchestration depth overflow: caller depth %d + team max_depth %d exceeds 3"
                 % (depth, self.definition.max_depth)
             )
+        # Issue dahai80/fusion-agent-studio#859: enforce the member's token
+        # budget across ALL dispatches, not per run — a member that burned its
+        # allowance on earlier tasks must not silently overspend on the next.
+        spent = self._member_spent.get(member.name, 0)
+        if spent >= member.budget_tokens:
+            return SubagentResult(
+                subagent_id="",
+                name=member.name,
+                status="failed",
+                summary="",
+                error=(
+                    "member %s budget exhausted: spent %d of %d tokens across dispatches"
+                    % (member.name, spent, member.budget_tokens)
+                ),
+            )
         budget = min(member.budget_tokens, full_brief.token_budget)
         prompt = self._assemble_member_prompt(member, full_brief.objective)
         # Issue #142: tier resolution precedence — explicit member tier >
@@ -570,6 +588,9 @@ class TeamRuntime:
             tool_allowlist=list(member.tool_allowlist),
             permission_mode=member.permission_mode,
             budget_tokens=budget,
+            # Issue dahai80/fusion-agent-studio#858: member-defined turn cap —
+            # the 20-turn default starves research/benchmark tasks mid-work.
+            max_turns=int(getattr(member, "max_turns", 0) or 20),
             metadata=metadata,
         )
         attempt = self._next_attempt(task_id)
@@ -639,6 +660,12 @@ class TeamRuntime:
                 "tokens": result.tokens_spent,
                 "usage": dict(result.usage),
             }
+        )
+        # Issue dahai80/fusion-agent-studio#859: accumulate the member's
+        # lifetime spend so the pre-dispatch gate above can enforce the
+        # registered budget across all of the member's runs.
+        self._member_spent[member.name] = self._member_spent.get(member.name, 0) + max(
+            0, int(result.tokens_spent or 0)
         )
         self._emit(
             "team.member.finished",

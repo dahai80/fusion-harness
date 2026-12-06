@@ -46,6 +46,10 @@ class TeamMember:
     context: str = ""
     model_tier: str = ""
     privacy: str = ""
+    # Issue dahai80/fusion-agent-studio#858: per-member LLM turn cap passed
+    # through to SubagentSpec; research/benchmark tasks need far more than
+    # the 20-turn default, so members can raise it at registration time.
+    max_turns: int = 20
 
     def __post_init__(self) -> None:
         if not _MEMBER_NAME_RE.match(self.name or ""):
@@ -56,6 +60,8 @@ class TeamMember:
             raise TeamDefError("unknown permission mode: %s" % self.permission_mode)
         if self.budget_tokens <= 0 or self.max_concurrency <= 0:
             raise TeamDefError("budget_tokens and max_concurrency must be positive: %s" % self.name)
+        if self.max_turns <= 0:
+            raise TeamDefError("max_turns must be positive: %s" % self.name)
         if self.model_tier not in VALID_MODEL_TIERS:
             raise TeamDefError(
                 "unknown model tier %r (valid: cheap, strong, or empty)" % self.model_tier
