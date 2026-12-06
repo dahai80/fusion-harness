@@ -4,6 +4,8 @@ import logging
 
 import pytest
 
+from dataclasses import dataclass
+
 from fusion_harness.funnels import EventDomain, LifecycleBus, ToolFunnel
 from fusion_harness.permissions import PermissionEngine, PermissionRule
 
@@ -105,6 +107,92 @@ async def test_run_tool_executes_when_allowed(monkeypatch):
     assert result_str == "done"
     assert not is_error
     assert funnel._executions == 1
+
+
+def _allowed_funnel() -> ToolFunnel:
+    funnel = ToolFunnel(permissions=_engine())
+    funnel.permissions.add_rule(PermissionRule(action="allow", tool="echo_tool"))
+    return funnel
+
+
+@dataclass
+class _TypedResult:
+    success: bool | str
+    text: str
+
+    def __str__(self):
+        return self.text
+
+
+class _ToolContext:
+    session_id = "typed-result"
+
+
+@pytest.mark.asyncio
+async def test_run_tool_preserves_typed_failure_without_error_prefix():
+    async def execute(args):
+        return _TypedResult(success=False, text="not completed")
+
+    funnel = _allowed_funnel()
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
+    assert result_str == "not completed"
+    assert is_error is True
+    events = funnel.lifecycle.replay(session_id="typed-result")
+    tool_after = [event for event in events if event.event == "tool_after"]
+    assert len(tool_after) == 1
+    assert tool_after[0].payload["is_error"] is True
+
+
+@pytest.mark.asyncio
+async def test_run_tool_preserves_typed_success_with_error_prefix():
+    async def execute(args):
+        return _TypedResult(success=True, text="Error: harmless label")
+
+    funnel = _allowed_funnel()
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
+    assert result_str == "Error: harmless label"
+    assert is_error is False
+    events = funnel.lifecycle.replay(session_id="typed-result")
+    tool_after = [event for event in events if event.event == "tool_after"]
+    assert len(tool_after) == 1
+    assert tool_after[0].payload["is_error"] is False
+
+
+@pytest.mark.asyncio
+async def test_run_tool_ignores_non_boolean_success_field():
+    async def execute(args):
+        return _TypedResult(success="false", text="ordinary output")
+
+    funnel = _allowed_funnel()
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
+    assert result_str == "ordinary output"
+    assert is_error is False
+
+
+@pytest.mark.asyncio
+async def test_run_tool_preserves_none_result_behavior():
+    async def execute(args):
+        return None
+
+    funnel = _allowed_funnel()
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
+    assert result_str == "None"
+    assert is_error is False
+
+
+@pytest.mark.asyncio
+async def test_run_tool_executor_exception_preserves_error_outcome():
+    async def execute(args):
+        raise RuntimeError("boom")
+
+    funnel = _allowed_funnel()
+    result_str, is_error = await funnel.run_tool(_ToolContext(), "echo_tool", {"x": 1}, execute)
+    assert result_str == "Error: boom"
+    assert is_error is True
+    events = funnel.lifecycle.replay(session_id="typed-result")
+    tool_after = [event for event in events if event.event == "tool_after"]
+    assert len(tool_after) == 1
+    assert tool_after[0].payload["is_error"] is True
 
 
 @pytest.mark.asyncio
