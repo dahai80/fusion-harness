@@ -23,7 +23,6 @@ Version: 1.0 (matches fusion-harness 0.2.0) — the behavior every runtime built
 4. **safety gateway** (legacy evaluator hook point) — `block` denies, `requires_approval` defers
 5. **budget** — token budget exhausted denies
 6. execute, then **lifecycle** `tool.after` + hooks `POST_TOOL_USE` / `TOOL_DENY`
-
 Rules:
 - A denied call never reaches the executor. `ToolFunnel.run_tool()` preserves an executor result object's exact boolean `success` field: `success=False` produces `is_error=True`; `success=True` produces `is_error=False`, regardless of display text. Other results retain legacy `Error:` prefix classification. This is executor-reported execution status, not proof that the requested external world-state effect occurred.
 - Enforcement is **fail-closed by default** (since 0.2.0, issue #1): a funnel without a wired permission engine denies every tool call. Opt-out is explicit and loud (see §5).
@@ -67,17 +66,14 @@ Rules:
 | `FUSION_HOOKS_ALLOW_COMMAND=1` | unset | Enables command-type hooks |
 | `FUSION_HOOK_MAX_MS` | `50` | Per-fire hook chain budget |
 | `FUSION_COMPACT_MLX=0` | enabled | Disables LLM summarization (deterministic only) |
-
 Breaking default change in 0.2.0: enforcement flipped from opt-in (`FUSION_FUNNEL_REQUIRE_PERMISSIONS=1` to enable) to opt-out. Operators running headless must set `FUSION_FUNNEL_PERMISSIONS=off` (or `FUSION_FUNNEL_REQUIRE_PERMISSIONS=0`).
 ## 6. Segmented Tool Pipeline (0.3.0, issue #5)
 `ToolPipeline.run()` is an alternative admission+execution spine to `ToolFunnel.admit()` — segmented with ordering invariants:
-
 1. **pre-execute** waterfall: `pre_hook` (rewrite args / raise `PipelineBlocked`), then `permission_engine.evaluate` (deny short-circuits before guards; ask sets approval-required)
 2. **monotonic guards**: identity-protected — stored as an immutable tuple with no setter or extension API; run unconditionally after the waterfall; a guard deny is final; a raising or invalid-verdict guard fails closed
 3. **one-shot fail-closed approval**: absent responder, unanswerable responder (`None` answer), or raising responder = deny, executor never invoked; never retried
 4. **around-dispatch**: timeout (`timeout_s`) + retry (`retries`) around the executor (sync or async)
 5. **post-execute** waterfall: accept / replace (return a new `ToolResult`) / block (raise `PipelineBlocked`)
-
 Contract rules:
 - The emitted final `ToolResult` is a frozen dataclass — mutation raises `FrozenInstanceError`.
 - `run(approver=...)` is the per-call responder (overrides the instance attr); shared pipelines are safe under concurrent admits.
@@ -133,7 +129,6 @@ Structural domain separation: **durable** events are `session_log.SessionEvent`;
 - `MCPStdioClient` (line-delimited JSON-RPC over a spawned server process) and `MCPStreamHttpClient` (Streamable-HTTP: JSON-RPC POST, JSON or SSE response, `Mcp-Session-Id` continuity) expose the same surface: `start() -> list_tools() -> call_tool() -> stop()`.
 - `MCPTool.funnel_name` is `mcp__<server>__<tool>`; `MCPToolSource` adapts one server's tools into the funnel registry. Permission rules match the namespaced names like any native tool — an MCP tool gains no new privilege surface, and a denied `tools/call` never reaches the server.
 ## 17. Orchestration Primitives (0.10.0)
-
 - `BackgroundPool(runner).spawn(spec, agent_fn) -> Task` + `collect() -> [SubagentResult]`; `ParallelTeam(runner).run(specs, agent_fn) -> [SubagentResult]` fans out concurrently. Both are thin concurrency shapes over `SubagentRunner` — summary-only return, mode narrowing, and budget isolation are inherited, never re-implemented.
 - One member failing never cancels siblings; failures come back as `status="failed"` results. Workflow/DAG orchestration stays consumer-side (fusion-cowork owns the DAG engine); anything needing model judgment stays consumer-side.
 - `ParallelTeam(runner, phase_evaluator=...)` (0.26.0, issue #133): after the member phase, the opt-in evaluator receives the results; a falsy verdict, `{"ok": false, "reason": ...}` dict, or evaluator exception marks surviving member outcomes `blocked` and emits `team_evaluator_block` {verdict, blocked, failed}. Fail-safe — never re-raised; unwired = no model call, no change.
@@ -263,3 +258,6 @@ Structural domain separation: **durable** events are `session_log.SessionEvent`;
 - **Loop kernel** (`fusion_harness/prompt_evolution.py`, exported at package root): `evolve_prompt(incumbent, fixtures, propose, score_fn, ...)` runs propose -> score -> paired-gate -> record for N rounds; proposer and scorer injectable, gate = `selection.compare_paired` on per-fixture means (section 45), keep updates the incumbent else keeps it. `oracle_score` = marker recall + rule recall, each 0..1 (continuous — E1 v4 fix for quantization-masked deltas); `default_failures` emits missing-item lines via injectable `compact_fn` (E1 lesson: pair lists with verbatim failure evidence). Every round appends a verdict-gated `EvolutionRecord` (section 44) and `summarize_for(component)` lessons feed the next round. Statistical floor: paired sign-flip needs >= 6 pairs for two-sided p < 0.05 — smaller fixture sets can never keep. Zero model calls; pure stdlib.## 48. Review State + Reviewer Independence (issue #186)
 - **Opt-in per task** (`TeamTask.requires_independent_review`): review states `none | needs_review | needs_fix | approved` (`REVIEW_STATES`) with whitelisted transitions — `record_review(task_id, reviewer, verdict)` validates the reviewer is a declared member and appends a provenance entry to the task results (`{type: "review", reviewer, author, verdict, independent}`); `submit_for_review()` re-arms the loop after rework (needs_fix -> needs_review). The kernel fails closed on a self-review of a flag-carrying task: reviewer == assignee raises `TeamStateError` with `reason=reviewer_independence_violation` — a self-review is indistinguishable downstream, so it never lands.
 - **Done gate**: a task declaring independent review cannot reach `done` until `review_state == approved` (`TeamStateError`, `reason=review_not_approved`) — stage gates hold for kernel-dispatched members, not just consumer-side stores. Flat teams (flag off) keep byte-identical behavior.
+## 49. Outbox Settle Semantics (issue #233)
+- **Tri-state settle** (`OutboxStore.settle`): `outcome` is one of `ok` / `failed` / `unknown` (`SETTLE_OUTCOMES`); the legacy `ok: bool` form still works (`True` -> `ok`, `False` -> `failed`). `ok=True` means "the effect fn returned normally" — it NEVER means "the external world verified". `unknown` (response lost before the external commit could be observed) requeues the row as `pending` with persisted backoff and records `outcome unknown: external effect state not verified` in `last_error` — a `done` claim without world evidence is a contract violation. Invalid outcomes raise `ValueError` (fail loudly).
+- **Guarded redelivery** (`execute_effect_guarded(store, effect, fn, ...)`): reference posture for crash-before-settle — fn runs under the outbox's `ReceiptCache` keyed on the effect's `receipt_key`, so lease-expiry redelivery replays the recorded receipt instead of re-committing the external effect. External effects commit exactly once without consumer-side wiring; consumers needing custom keys may still use `record_command` directly.
