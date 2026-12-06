@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.45.0
-updated: 2026-12-06
+version: 0.46.0
+updated: 2026-12-07
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -16,7 +16,7 @@ source_of_truth:
 
 # Changelog
 
-## Unreleased
+## 0.46.0 (2026-12-07)
 
 ### Added
 
