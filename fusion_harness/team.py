@@ -51,11 +51,10 @@ class TeamMember:
     # the 20-turn default, so members can raise it at registration time.
     max_turns: int = 20
     # Issue dahai80/fusion-agent-studio#862: per-member context-compaction
-    # window passed through to SubagentSpec.auto_compact_window. 0 (default)
-    # keeps the old no-compaction behavior; long-running research members
-    # should set it (e.g. 24000) so accumulated tool results get compacted
-    # instead of re-sent on every turn.
-    auto_compact_window: int = 0
+    # window passed through to SubagentSpec.auto_compact_window. Default ON:
+    # without it members re-send their entire growing history every turn
+    # (measured 98.7% of a 1M-token member burn was re-sent prompt). 0 opts out.
+    auto_compact_window: int = 24000
 
     def __post_init__(self) -> None:
         if not _MEMBER_NAME_RE.match(self.name or ""):
