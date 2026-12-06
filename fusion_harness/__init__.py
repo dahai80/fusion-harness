@@ -151,6 +151,12 @@ from fusion_harness.scoped_permissions import (
     ScopedPermissionEngine,
     ScopedPermissionError,
 )
+from fusion_harness.resource_lifetime import (
+    LIFETIME_CLASSES,
+    LifetimeError,
+    OwnershipDecision,
+    ResourceRegistry,
+)
 from fusion_harness.dag_node import (
     BaseNode,
     NodeRegistry,
@@ -381,6 +387,10 @@ __all__ = [
     "ScopedPermission",
     "ScopedPermissionEngine",
     "ScopedPermissionError",
+    "LIFETIME_CLASSES",
+    "LifetimeError",
+    "OwnershipDecision",
+    "ResourceRegistry",
     "SandboxRunner",
     "SandboxExecRunner",
     "LifecycleBus",
