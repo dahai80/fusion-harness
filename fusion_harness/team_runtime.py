@@ -597,6 +597,10 @@ class TeamRuntime:
             # Issue dahai80/fusion-agent-studio#858: member-defined turn cap —
             # the 20-turn default starves research/benchmark tasks mid-work.
             max_turns=int(getattr(member, "max_turns", 0) or 20),
+            # Issue dahai80/fusion-agent-studio#862: member compaction window —
+            # without it members re-send their entire (growing) history every
+            # turn; measured 98.7% of a 1M-token member burn was re-sent prompt.
+            auto_compact_window=int(getattr(member, "auto_compact_window", 0) or 0),
             metadata=metadata,
         )
         attempt = self._next_attempt(task_id)

@@ -33,6 +33,9 @@ class SubagentSpec:
     permission_mode: str = "default"
     budget_tokens: int = 50_000
     max_turns: int = 20
+    # Issue dahai80/fusion-agent-studio#862: per-member context-compaction
+    # window (studio SubAgentSpec.auto_compact_window); 0 = no compaction.
+    auto_compact_window: int = 0
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
