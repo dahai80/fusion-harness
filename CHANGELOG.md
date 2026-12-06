@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.44.0
+version: 0.45.0
 updated: 2026-12-06
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.45.0 (2026-12-06)
+
+### Added
+
+- Deterministic termination guardrails (#246, fixes #246): `termination_guard.TerminationGuard` enforces hard turn / token / monotonic-budget caps outside the model loop — cap checks read only the guard's own counters, so no agent narrative and no injected context claiming work-remains-incomplete can extend the loop past the cap (bounds LoopTrap-class unbounded computation and repetition-driven over-generation). A required delivery artifact absent past `delivery_deadline_turns` forces an explicit `termination_failure` terminal reason instead of silent budget death (the measured failure: all steps correct, handoff never emitted, 54 invalid picks / ~13.5K tokens). `record_stop_decision` logs every agent-side stop with provenance — progress summaries and completion self-reports are classified injection-sensitive per the LoopTrap taxonomy and scanned with the #147 pattern table, so a poisoned stop is traceable. `classify_terminal` yields delivered_ok / task_failed / termination_failure as distinct terminal classes.
 
 ## 0.44.0 (2026-12-06)
 
