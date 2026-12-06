@@ -30,7 +30,7 @@ Rules:
 - `LifecycleBus` is the event spine: per-session ring buffer, optional JSONL persistence, sync subscriber callbacks.
 ## 2. Permission Engine
 - **Deny-first**: a deny anywhere in the chain wins immediately.
-- Evaluation order: `BYPASS` mode short-circuit → **plan gate** → **content scan** → **rules** (layers scanned `node` → `graph` → `global`; first `deny` wins; `ask` beats `allow` regardless of layer; `path_scope` restricts a rule to tool args whose paths live under the scope) → readonly auto-allow → **loopback auto-allow** → mode policy → default `ask`.
+- Evaluation order: `BYPASS` mode short-circuit → **plan gate** → **content scan** → **rules** (layers scanned `node` → `graph` → `global`; first `deny` wins; `ask` beats `allow` regardless of layer; `path_scope` restricts a rule to tool args whose paths live under the scope; `param_patterns` restricts a rule to args whose listed parameter values match at least one ReDoS-guarded pattern per key — a listed key absent from args means the rule never matches, unlike `path_scope`'s absent-paths behavior) → readonly auto-allow → **loopback auto-allow** → mode policy → default `ask`.
 - Modes: `default` / `plan` / `approved` / `bypass`. `plan` denies every non-readonly tool (first-class mode, not just a ctx flag).
 - **Content scan**: 12 dangerous patterns (`rm -rf /`, `DROP TABLE`, `mkfs`, `sudo rm`, `curl|sh`, `wget|sh`, destructive `rmtree`, `chmod 777 /`, `dd of=/dev/`, fork bomb, `git push --force`, `eval`+`curl/wget`). Active in every mode except `bypass`. Count is contract — `test_dangerous_pattern_count_contract`. **Injection heuristics (0.28.0, issue #147)**: the same `content_scan` source also denies call args matching the `untrusted.INJECTION_PATTERNS` table (instruction-override, fake role tags, identity overrides) — pure regex, no model calls.
 - **Untrusted-data discipline + escalation invariant (0.28.0, issue #147)**: every tool result is scanned by `untrusted.scan_untrusted` in `ToolFunnel.run_tool`; matches set `funnel.untrusted_seen`, emit `tool_result_scan` {origin: "tool_result", untrusted, matches}, and `tool.after` payloads carry `origin: "tool_result"`. While `untrusted_seen`, a destructive-class call (per `destructive_gate`) with no wired `approval_gate` is denied at the new `escalation` stage — regardless of permission mode including bypass and permission opt-out; a wired gate already forces host approval (stage 2c), satisfying the invariant. The invariant only adds denials, never widens.
@@ -63,6 +63,7 @@ Rules:
 | `FUSION_PERMISSION_MODE` | unset | Arms the engine with a mode; un-armed engines pass through loudly |
 | `FUSION_PERMISSION_PASSTHROUGH=0` | passthrough on | Un-armed engine asks instead of allowing |
 | `FUSION_PERMISSION_A3=0` | heuristic on | Disables loopback-URL auto-allow |
+| `FUSION_PERMISSION_PARAM_RULES=0` | param rules on | `from_dict` drops deployed `param_patterns` (rollback switch, logs per dropped rule) |
 | `FUSION_HOOKS_ALLOW_COMMAND=1` | unset | Enables command-type hooks |
 | `FUSION_HOOK_MAX_MS` | `50` | Per-fire hook chain budget |
 | `FUSION_COMPACT_MLX=0` | enabled | Disables LLM summarization (deterministic only) |

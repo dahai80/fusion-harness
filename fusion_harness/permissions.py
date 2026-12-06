@@ -78,6 +78,31 @@ def _loopback_only(args: Any) -> bool:
     return True
 
 
+# Issue #238: kill switch — FUSION_PERMISSION_PARAM_RULES=0 makes from_dict
+# drop deployed param rules (instant rollback); default keeps them.
+def _load_param_patterns(data: dict) -> dict[str, list[str]]:
+    raw = data.get("param_patterns") or {}
+    if os.environ.get("FUSION_PERMISSION_PARAM_RULES") == "0":
+        if raw:
+            logger.warning(
+                "FUSION_PERMISSION_PARAM_RULES=0 — dropping param_patterns for rule tool=%r",
+                data.get("tool", "*"),
+            )
+        return {}
+    if not isinstance(raw, dict):
+        logger.warning("param_patterns must be an object, got %s — ignored", type(raw).__name__)
+        return {}
+    out: dict[str, list[str]] = {}
+    for key, patterns in raw.items():
+        if isinstance(patterns, str):
+            patterns = [patterns]
+        if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+            logger.warning("param_patterns[%r] must be a list of strings — ignored", key)
+            continue
+        out[str(key)] = list(patterns)
+    return out
+
+
 @dataclass
 class PermissionRule:
     action: str
@@ -89,6 +114,12 @@ class PermissionRule:
     # R2 (#347): role scoping (#323 roles metadata). Empty = applies to all
     # roles; "all" in roles = same. ctx.role outside roles -> rule skipped.
     roles: list[str] = field(default_factory=list)
+    # Issue #238: per-parameter deny rules. Maps arg key -> list of ReDoS-guarded
+    # regex patterns; the rule only applies when EVERY listed key matches at
+    # least one of its patterns. Empty = applies to all args. Unlike
+    # path_scope, a param-restricted rule never matches when the key is
+    # absent from args (a deny rule must not silently broaden).
+    param_patterns: dict[str, list[str]] = field(default_factory=dict)
 
     def matches(self, tool_name: str) -> bool:
         if not self.tool or self.tool == "*":
@@ -116,6 +147,26 @@ class PermissionRule:
                 return True
         return False
 
+    def matches_params(self, args: Any) -> bool:
+        # Issue #238: param_patterns narrows the rule to args whose listed
+        # parameter values match at least one pattern per key. Rules without
+        # param_patterns always match. A listed key missing from args means
+        # no match (a param-restricted rule never broadens to absent params).
+        if not self.param_patterns:
+            return True
+        if not isinstance(args, dict):
+            return False
+        from fusion_harness.regex_guard import guard_search
+
+        for key, patterns in self.param_patterns.items():
+            value = args.get(key)
+            if value is None:
+                return False
+            text = value if isinstance(value, str) else json.dumps(value)
+            if not any(guard_search(pattern, str(text)) for pattern in patterns):
+                return False
+        return True
+
     def to_dict(self) -> dict:
         return {
             "action": self.action,
@@ -125,6 +176,7 @@ class PermissionRule:
             "description": self.description,
             "created_at": self.created_at,
             "roles": list(self.roles),
+            "param_patterns": {k: list(v) for k, v in self.param_patterns.items()},
         }
 
     @classmethod
@@ -142,6 +194,7 @@ class PermissionRule:
             description=str(data.get("description", "")),
             created_at=float(data.get("created_at", 0.0)),
             roles=list(data.get("roles") or []),
+            param_patterns=_load_param_patterns(data),
         )
 
 
@@ -531,6 +584,9 @@ class PermissionEngine:
                 if not rule.matches_role(getattr(ctx, "role", "all") if ctx is not None else "all"):
                     continue
                 if not rule.matches_scope(args):
+                    continue
+                # Issue #238: param-restricted rules only apply to matching parameter values.
+                if not rule.matches_params(args):
                     continue
                 self._stats["rule_hits"] += 1
                 if rule.action == "deny":

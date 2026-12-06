@@ -16,6 +16,12 @@ source_of_truth:
 
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Per-parameter permission rules (#238): `PermissionRule.param_patterns` maps arg key → list of ReDoS-guarded regex patterns; a rule with `param_patterns` only applies when every listed key is present and its value matches at least one pattern (non-string values matched via JSON serialization; a listed key absent from args means the rule never matches — a param-restricted deny cannot silently broaden). Wired into the deny-first scan next to `matches_role`/`matches_scope`, so a param deny beats an allow rule in any layer; rules without `param_patterns` behave byte-identically. `to_dict`/`from_dict` round-trip the field; kill switch `FUSION_PERMISSION_PARAM_RULES=0` drops deployed param rules on load (logged). Contract §2 + env table updated.
+
 ## 0.45.0 (2026-12-06)
 
 ### Added
