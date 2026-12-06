@@ -81,4 +81,86 @@ def check_regression(result: Dict[str, Any], baseline: Dict[str, Any]) -> Dict[s
     }
 
 
-__all__ = ["run_eval", "load_baseline", "check_regression", "compacted_text"]
+def run_continuity_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str, Any]:
+    """Continuity metric (issue #236, arXiv 2611.38421): a summarizing
+    compactor made agents abandon their pre-compaction solution direction;
+    fact-retention alone misses this failure mode. Forks the trajectory at
+    a compaction point and runs two arms — anchor (compactor output as-is,
+    verbatim task/direction anchor preserved) vs summary-only (anchor
+    block stripped, what a pure summarizer leaves) — and measures how much
+    of the pre-compaction direction survives in each. Deterministic
+    containment over compacted text, zero model calls.
+
+    trajectory: {"messages": [...]} with at least one user message; the
+    direction = the LAST user message (what the agent was about to do on),
+    task = the FIRST user message. Per-arm rates are taken across the
+    compaction levels the trajectory declares ("levels", default
+    ["warning", "error"])."""
+    from fusion_harness.compactor import ANCHOR_TAG
+
+    messages = trajectory.get("messages") or []
+    users = [str(m.get("content") or "") for m in messages if m.get("role") == "user"]
+    task_text = users[0] if users else ""
+    direction = str(trajectory.get("direction") or "") or (users[-1] if users else "")
+    levels = [str(lv) for lv in (trajectory.get("levels") or ["warning", "error"])]
+    per_arm: Dict[str, List[Dict[str, Any]]] = {"anchor": [], "summary_only": []}
+    for level in levels:
+        try:
+            compacted = compactor.compact(
+                list(messages), level=level, anchor_direction=direction or None
+            )
+        except TypeError:
+            compacted = compactor.compact(list(messages), level=level)
+        arms = {
+            "anchor": compacted,
+            "summary_only": [
+                m for m in compacted if not str(m.get("content") or "").startswith(ANCHOR_TAG)
+            ],
+        }
+        for arm, msgs in arms.items():
+            text = compacted_text(msgs)
+            per_arm[arm].append(
+                {
+                    "level": level,
+                    "task_continues": bool(task_text) and task_text in text,
+                    "direction_continues": bool(direction) and direction in text,
+                }
+            )
+        logger.info("continuity arm-eval level=%s completed", level)
+
+    def _rate(arm: str, key: str) -> float:
+        if not task_text and not direction:
+            return 1.0
+        pts = per_arm[arm]
+        hits = sum(1 for p in pts if p[key])
+        return round(hits / len(pts), 6) if pts else 1.0
+
+    result = {
+        "name": str(trajectory.get("name") or "unnamed"),
+        "task_chars": len(task_text),
+        "direction_chars": len(direction),
+        "rates": {
+            arm: {
+                "task_continuation": _rate(arm, "task_continues"),
+                "direction_continuation": _rate(arm, "direction_continues"),
+            }
+            for arm in per_arm
+        },
+        "per_point": per_arm,
+    }
+    logger.info(
+        "continuity eval name=%s anchor_dir=%.2f summary_dir=%.2f",
+        result["name"],
+        result["rates"]["anchor"]["direction_continuation"],
+        result["rates"]["summary_only"]["direction_continuation"],
+    )
+    return result
+
+
+__all__ = [
+    "run_eval",
+    "run_continuity_eval",
+    "load_baseline",
+    "check_regression",
+    "compacted_text",
+]
