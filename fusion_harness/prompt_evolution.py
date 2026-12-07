@@ -113,6 +113,7 @@ def evolve_prompt(
     token_fn: Optional[Callable[[str, Dict[str, Any]], int]] = None,
     check_fn: Optional[Callable[[str, Dict[str, Any]], Dict[str, bool]]] = None,
     scope_regressions: bool = False,
+    grouped_lessons: bool = False,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
@@ -202,7 +203,14 @@ def evolve_prompt(
     only: the gate decision is unchanged (a regression recorded here
     is one the gate already accepted). Paired with anchor="record"
     this is redundant — the anchor refuses such candidates outright.
-    Default False keeps behavior unchanged."""
+    Default False keeps behavior unchanged.
+
+    grouped_lessons=True feeds the proposer the SIM-style root-cause
+    digest (summarize_for(grouped=True): recurring failure patterns
+    with counts and a predicted-vs-observed sample) instead of the
+    raw record digest, so a proposer can see and stop repeating a
+    refusal pattern (e.g. "rollback|anchor-violations x12"). Default
+    False keeps the raw digest (behavior unchanged)."""
 
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
@@ -257,7 +265,7 @@ def evolve_prompt(
             failures = _failures_for(final_prompt, fixtures)
         lessons = ""
         if memory is not None:
-            lessons = memory.summarize_for(component)
+            lessons = memory.summarize_for(component, grouped=grouped_lessons)
         proposal = propose(final_prompt, failures, lessons)
         candidate = proposal.get("prompt") or final_prompt
         round_fixtures = list(fixtures)
