@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.46.0
+version: 0.46.1
 updated: 2026-12-07
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.46.1 (2026-12-07)
+
+### Fixed
+
+- Compaction summarizer defaults to the deterministic local path (#257, fixes #257): a gateway-wired LLM summarization call inside the token-saving mechanism is now explicit opt-in — `CompactionConfig.llm_summarizer="llm"` or `FUSION_COMPACT_LLM=1` — never a paid cloud call by default (also restores the 100%-offline guarantee). Opted-in spend is metered through the same `record_usage(prompt, completion)` budget protocol LLMFunnel wires (`Compactor(budget=...)`) and hard-capped by `CompactionConfig.llm_token_budget` (default 2000 tokens per compaction; exceeding degrades to the deterministic extractor). One audit line per compaction: `compaction mode=<deterministic|llm> in_tokens=N out_tokens=N`.
 
 ## 0.46.0 (2026-12-07)
 
