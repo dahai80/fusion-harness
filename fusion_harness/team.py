@@ -50,6 +50,11 @@ class TeamMember:
     # through to SubagentSpec; research/benchmark tasks need far more than
     # the 20-turn default, so members can raise it at registration time.
     max_turns: int = 20
+    # Issue dahai80/fusion-agent-studio#862: per-member context-compaction
+    # window passed through to SubagentSpec.auto_compact_window. Default ON:
+    # without it members re-send their entire growing history every turn
+    # (measured 98.7% of a 1M-token member burn was re-sent prompt). 0 opts out.
+    auto_compact_window: int = 24000
 
     def __post_init__(self) -> None:
         if not _MEMBER_NAME_RE.match(self.name or ""):
@@ -62,6 +67,8 @@ class TeamMember:
             raise TeamDefError("budget_tokens and max_concurrency must be positive: %s" % self.name)
         if self.max_turns <= 0:
             raise TeamDefError("max_turns must be positive: %s" % self.name)
+        if self.auto_compact_window < 0:
+            raise TeamDefError("auto_compact_window must be >= 0: %s" % self.name)
         if self.model_tier not in VALID_MODEL_TIERS:
             raise TeamDefError(
                 "unknown model tier %r (valid: cheap, strong, or empty)" % self.model_tier

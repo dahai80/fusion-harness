@@ -908,15 +908,26 @@ class Compactor:
         return system_msgs, rest
 
     def _split_rounds(self, messages: list[dict]) -> list[list[dict]]:
+        # A round starts at each user message OR each assistant message that
+        # carries tool_calls: agent-loop runs (subagent members, tool loops)
+        # contain no user messages after the seed, so user-only splitting
+        # produced a single giant round and _smart_truncate became a no-op
+        # (nothing dropped, floor grew until compaction churned every call
+        # without reducing — issue #866 evidence). Plain assistant replies
+        # stay in the current round, so chat conversations split exactly as
+        # before. Tool results attach to the preceding assistant turn.
         rounds: list[list[dict]] = []
         current: list[dict] = []
         for m in messages:
-            if m.get("role") == "user":
-                if current:
-                    rounds.append(current)
+            starts_round = m.get("role") == "user" or bool(m.get("tool_calls"))
+            if starts_round and current:
+                rounds.append(current)
                 current = [m]
             else:
-                current.append(m)
+                if starts_round:
+                    current = [m]
+                else:
+                    current.append(m)
         if current:
             rounds.append(current)
         return rounds

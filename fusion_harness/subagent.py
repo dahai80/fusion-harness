@@ -33,6 +33,9 @@ class SubagentSpec:
     permission_mode: str = "default"
     budget_tokens: int = 50_000
     max_turns: int = 20
+    # Issue dahai80/fusion-agent-studio#862: per-member context-compaction
+    # window (studio SubAgentSpec.auto_compact_window); default ON, 0 = opt-out.
+    auto_compact_window: int = 24000
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
