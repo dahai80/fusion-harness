@@ -77,6 +77,11 @@ from fusion_harness.checkpoint import (
     CheckpointState,
     CheckpointStore,
 )
+from fusion_harness.llm_replay import (
+    LLMReplayCache,
+    llm_replay_key,
+    with_replay,
+)
 from fusion_harness.terminal_rows import (
     TERMINAL_EVENTS,
     TerminalRowTracker,
@@ -353,6 +358,9 @@ __all__ = [
     "INJECTION_PATTERNS",
     "scan_untrusted",
     "CheckpointStore",
+    "LLMReplayCache",
+    "llm_replay_key",
+    "with_replay",
     "CacheTelemetry",
     "ConfirmationPolicy",
     "CJKAwareHeuristicTokenCounter",
