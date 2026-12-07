@@ -297,11 +297,13 @@ from fusion_harness.policies import (
     RetryPolicy,
     idempotency_key,
 )
+from fusion_harness.trace_emitter import TraceEmitter
 
 KERNEL_VERSION = "0.33.0"
 
 __all__ = [
     "KERNEL_VERSION",
+    "TraceEmitter",
     "TERMINAL_EVENTS",
     "TerminalRowTracker",
     "wire_terminal_invariant",
