@@ -8,13 +8,45 @@ title: { zh: "fusion-harness 总览", en: "fusion-harness" }
 audience: developer
 status: draft
 version: 0.3.0
-updated: 2026-11-07
+updated: 2026-12-07
 owner: "@dahai"
 source_of_truth:
   - README.md
 ---
 
+<div align="center">
+
 # fusion-harness
+
+**Zero-dependency Python stdlib Agent runtime kernel — deny-first permissions, CaMeL-style taint provenance, budget funnels, replayable logs, and context compaction.**
+
+*Part of the [Fusion](https://github.com/dahai80) local-first AI stack · Pure stdlib, zero external deps*
+
+<p>
+  <a href="https://github.com/dahai80/fusion-harness">
+    <img src="https://img.shields.io/badge/Dependencies-0_(Pure_Stdlib)-8957e5?style=flat-square&logo=python&logoColor=white" alt="Zero Dependencies">
+  </a>
+  <a href="https://github.com/dahai80/fusion-harness">
+    <img src="https://img.shields.io/badge/Security-Deny--First_%2B_Taint_Provenance-dc2626?style=flat-square" alt="Security">
+  </a>
+  <a href="https://github.com/dahai80/fusion-harness">
+    <img src="https://img.shields.io/badge/Trace_Flywheel-JSONL_Emitter-2ea44f?style=flat-square" alt="Trace Flywheel">
+  </a>
+  <a href="https://bench.dpdns.org">
+    <img src="https://img.shields.io/badge/Benchmarks-bench.dpdns.org-111827?style=flat-square" alt="Benchmarks">
+  </a>
+</p>
+
+<p>
+  <a href="https://github.com/dahai80/fusion-mlx">fusion-mlx</a> ·
+  <a href="https://github.com/dahai80/fusion-gateway">fusion-gateway</a> ·
+  <b>fusion-harness</b> ·
+  <a href="https://github.com/dahai80/fusion-trainer">fusion-trainer</a> ·
+  <a href="https://github.com/dahai80/fusion-bench">fusion-bench</a> ·
+  <a href="https://github.com/dahai80/fusion-code">fusion-code</a>
+</p>
+
+</div>
 
 Canonical agent harness kernel for the Fusion ecosystem: budget funnels, lifecycle
 hooks, permission engine, and context compaction. Pure stdlib, zero dependencies.
@@ -108,3 +140,16 @@ Research adoption (arXiv 2610.20927 "Prune the Summary, Not the History" + arXiv
 
 - **Source guard** — MLX compaction summaries are scored per line for support against the history being summarized; lines the model invented (no file paths, identifiers or quoted facts in common with history) are dropped instead of being handed to the agent as fact. 83% of failed post-compaction runs in the source study trace to executing such unsourced entries. Opt-out: `CompactionConfig.summary_source_guard=False`.
 - **Side-constraint retention** — user-message imperatives ("do not deploy on Friday", "必须保留 backup/") are now kept verbatim in the retention list, not just lines containing the keyword "constraint". Compactors in the study retained only 17% of such constraints, and the loss was silent.
+
+---
+
+### 🔗 The Fusion Flagship Stack
+
+| Layer | Repository | Role |
+| :--- | :--- | :--- |
+| **Inference Core** | [fusion-mlx](https://github.com/dahai80/fusion-mlx) | Apple Silicon UMA-native MLX inference & 9-modality server (`:11434`) |
+| **Routing & Auth** | [fusion-gateway](https://github.com/dahai80/fusion-gateway) | Go API gateway with KV-prefix affinity & mDNS hybrid routing (`:11432`) |
+| **Agent Runtime** | [fusion-harness](https://github.com/dahai80/fusion-harness) | Zero-dependency Python stdlib agent kernel with taint provenance |
+| **Fine-Tuning** | [fusion-trainer](https://github.com/dahai80/fusion-trainer) | Local LoRA / DPO / GRPO orchestrator with UMA memory-lease isolation |
+| **Benchmarks** | [fusion-bench](https://github.com/dahai80/fusion-bench) | Reproducible M1–M5 performance & PPL suite ([bench.dpdns.org](https://bench.dpdns.org)) |
+| **Coding Agent** | [fusion-code](https://github.com/dahai80/fusion-code) | Local-first macOS/LAN coding agent CLI with harness security parity |
