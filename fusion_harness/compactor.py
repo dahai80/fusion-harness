@@ -151,6 +151,15 @@ class CompactionConfig:
     # warning and emits `compaction_validated` — it never gates or reverts
     # the compaction (upgrade, not dependency). None = zero behavior change.
     validator: Any = None
+    # Issue #257: compaction summarizer defaults to the deterministic local
+    # extractor — a gateway-wired cloud call inside a token-saving mechanism
+    # breaks both the cost model and the local-first guarantee. "llm" is an
+    # explicit opt-in (or FUSION_COMPACT_LLM=1).
+    llm_summarizer: str = "deterministic"
+    # Issue #257: hard cap on tokens one compact() may spend on LLM
+    # summarization (prompt + completion, heuristic-counted). Exceed ->
+    # deterministic fallback for the remainder of the compaction.
+    llm_token_budget: int = 2000
     # Issue #190: optional replacement for the hardcoded instruction sentence
     # of the MLX compaction summary prompt. Consumers that run the prompt
     # evolution loop (evolve_prompt + oracle_score, contract section 47) can
@@ -231,9 +240,14 @@ class Compactor:
         lifecycle_bus=None,
         hooks=None,
         archive=None,
+        budget=None,
     ):
         self.config = config or CompactionConfig()
         self.llm_gateway = llm_gateway
+        # Issue #257: optional budget object (record_usage(prompt, completion)
+        # protocol, same as LLMFunnel wires) — opted-in LLM compaction spend
+        # is metered like every other call.
+        self.budget = budget
         self.memory_engine = memory_engine
         self.lifecycle_bus = lifecycle_bus
         self.hooks = hooks
@@ -251,6 +265,9 @@ class Compactor:
             "fallbacks": 0,
         }
         self._counter = self.config.token_counter or HeuristicTokenCounter()
+        # Issue #257: per-compaction LLM spend, reset at each compact() entry.
+        self._compaction_llm_spend = {"in_tokens": 0, "out_tokens": 0}
+        self._compaction_mode = "deterministic"
 
     def _persist_summary(self, summary: str, original_count: int) -> None:
         if self.memory_engine is None or not summary:
@@ -285,9 +302,46 @@ class Compactor:
         # A5: summarization runs on the local MLX server when a gateway is
         # wired. The sync pipeline is offloaded to a thread so the event loop
         # stays free; any failure degrades to the deterministic extractor.
-        if self.llm_gateway is not None and level != "none" and self._mlx_enabled():
+        if (
+            self.llm_gateway is not None
+            and level != "none"
+            and self._mlx_enabled()
+            and self._llm_opted_in()
+        ):
             return await asyncio.to_thread(self._compact_blocking, messages, level)
         return self.compact(messages, level)
+
+    def _llm_opted_in(self) -> bool:
+        """Issue #257: LLM summarization runs only on explicit opt-in —
+        config llm_summarizer="llm" or FUSION_COMPACT_LLM=1. Default is the
+        deterministic local extractor, never a paid gateway call."""
+        if self.config.llm_summarizer == "llm":
+            return True
+        return os.environ.get("FUSION_COMPACT_LLM", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
+
+    def _llm_budget_exhausted(self) -> bool:
+        spend = self._compaction_llm_spend["in_tokens"] + self._compaction_llm_spend["out_tokens"]
+        return spend >= self.config.llm_token_budget
+
+    def _meter_llm(self, prompt: str, content: str) -> None:
+        in_tok = self._counter.count_text(prompt)
+        out_tok = self._counter.count_text(content)
+        self._compaction_llm_spend["in_tokens"] += in_tok
+        self._compaction_llm_spend["out_tokens"] += out_tok
+        if self.budget is not None:
+            try:
+                self.budget.record_usage(in_tok, out_tok)
+            except TypeError:
+                logger.warning(
+                    "compaction budget protocol mismatch: expected record_usage(prompt, completion)"
+                )
+            except Exception as exc:
+                logger.warning("compaction budget record_usage failed: %s", exc)
 
     @staticmethod
     def _mlx_enabled() -> bool:
@@ -307,14 +361,29 @@ class Compactor:
         # reworded prompt -> degraded deterministic fallback, with the whole
         # branch counted in failure_stats for the A/B gate.
         self.failure_stats["llm_calls"] += 1
+        self._compaction_mode = "llm"
         try:
-            content = self._mlx_chat(self._summary_prompt(messages, hard))
+            if self._llm_budget_exhausted():
+                self.failure_stats["fallbacks"] += 1
+                logger.warning("compaction llm token budget exhausted, deterministic fallback")
+                return self._summarize(messages, hard)
+            prompt = self._summary_prompt(messages, hard)
+            content = self._mlx_chat(prompt)
+            self._meter_llm(prompt, content)
             reason = self._classify_summary_failure(content)
             if reason and self.failure_stats["retries"] < self.failure_stats.get("max_retries", 1):
                 logger.warning("mlx compaction summary %s, retrying with reworded prompt", reason)
                 self.failure_stats[reason] += 1
                 self.failure_stats["retries"] += 1
-                content = self._mlx_chat(self._reworded_summary_prompt(messages, hard))
+                if self._llm_budget_exhausted():
+                    self.failure_stats["fallbacks"] += 1
+                    logger.warning(
+                        "compaction llm token budget exhausted before retry, deterministic fallback"
+                    )
+                    return self._summarize(messages, hard)
+                prompt = self._reworded_summary_prompt(messages, hard)
+                content = self._mlx_chat(prompt)
+                self._meter_llm(prompt, content)
                 reason = self._classify_summary_failure(content)
             if reason:
                 self.failure_stats[reason] += 1
@@ -460,14 +529,22 @@ class Compactor:
         anchor_direction: str | None = None,
     ) -> list[dict]:
         logger.info("compaction phase=1 trigger level=%s", level)
-        # Issue #88: gateway-wired sync compact() also routes summarization
-        # through the refusal-guarded MLX path (previously only compact_async
-        # did), so refusal/failure telemetry is collected on every entry.
-        if summarize is None and self.llm_gateway is not None and self._mlx_enabled():
+        # Issue #257: gateway-wired sync compact() routes summarization
+        # through the refusal-guarded LLM path ONLY on explicit opt-in
+        # (config llm_summarizer="llm" / FUSION_COMPACT_LLM=1) — the default
+        # is the deterministic local extractor, never a paid call.
+        self._compaction_llm_spend = {"in_tokens": 0, "out_tokens": 0}
+        if (
+            summarize is None
+            and self._llm_opted_in()
+            and self.llm_gateway is not None
+            and self._mlx_enabled()
+        ):
             if level == "none":
-                logger.debug("compaction level=none skips mlx summarization")
+                logger.debug("compaction level=none skips llm summarization")
             else:
                 summarize = self._summarize_via_mlx
+        self._compaction_mode = "deterministic"
         payload = {"level": level, "before_msgs": len(messages)}
         if level != "none":
             self._fire_compact_before(payload)
@@ -549,6 +626,12 @@ class Compactor:
                     "after_tokens": after_tokens,
                 },
             )
+        logger.info(
+            "compaction mode=%s in_tokens=%d out_tokens=%d",
+            self._compaction_mode,
+            self._compaction_llm_spend["in_tokens"],
+            self._compaction_llm_spend["out_tokens"],
+        )
         return msgs
 
     def _fire_compact_before(self, payload: dict) -> None:

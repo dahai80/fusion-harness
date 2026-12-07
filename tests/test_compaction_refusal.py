@@ -41,6 +41,9 @@ def _compactor(gateway):
         error_buffer=300,
         manual_buffer=100,
         keep_recent_rounds=3,
+        # Issue #257: these tests exercise the refusal-guarded LLM path
+        # itself, so they opt in explicitly (default is deterministic now).
+        llm_summarizer="llm",
     )
     return Compactor(config=config, llm_gateway=gateway)
 
