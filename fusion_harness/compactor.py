@@ -131,6 +131,12 @@ class CompactionConfig:
     warning_buffer: int = 3000
     error_buffer: int = 2000
     manual_buffer: int = 500
+    # Micro-compact level (#micro): tokens past this buffer (but below the
+    # warning threshold) run the cheap reclaim stages only — tool-result
+    # head/tail truncation + old-round clearing — and skip summarization,
+    # retention/anchor injection entirely. Defers the expensive summarize
+    # pass; 0 disables the level.
+    micro_buffer: int = 8000
     keep_recent_rounds: int = 3
     tool_result_head: int = 200
     tool_result_tail: int = 100
@@ -201,6 +207,9 @@ class CompactionConfig:
 
     def manual_threshold(self) -> int:
         return self.context_window - self.manual_buffer
+
+    def micro_threshold(self) -> int:
+        return self.context_window - self.micro_buffer
 
 
 ANCHOR_TAG = "[Task anchor"
@@ -296,6 +305,16 @@ class Compactor:
             return "warning"
         if tokens >= self.config.manual_threshold():
             return "manual"
+        micro_thresh = self.config.micro_threshold()
+        if (
+            self.config.micro_buffer > 0
+            # The level is only meaningful below the warning tier: a buffer
+            # at or above the window (or above warning_buffer) would fire on
+            # tiny conversations or never at all — treat both as disabled.
+            and 0 < micro_thresh < self.config.warning_threshold()
+            and tokens >= micro_thresh
+        ):
+            return "micro"
         return "none"
 
     async def compact_async(self, messages: list[dict], level: str = "warning") -> list[dict]:
@@ -540,8 +559,8 @@ class Compactor:
             and self.llm_gateway is not None
             and self._mlx_enabled()
         ):
-            if level == "none":
-                logger.debug("compaction level=none skips llm summarization")
+            if level in ("none", "micro"):
+                logger.debug("compaction level=%s skips llm summarization", level)
             else:
                 summarize = self._summarize_via_mlx
         self._compaction_mode = "deterministic"
@@ -550,8 +569,7 @@ class Compactor:
             self._fire_compact_before(payload)
             self._emit_lifecycle("compact_before", payload)
         rl = RetentionList()
-        if level != "none":
-            logger.info("compaction phase=2 summarize")
+        if level not in ("none", "micro"):
             try:
                 rl = RetentionList.from_messages(messages, self.config.retention_max_per_section)
             except Exception as exc:
@@ -591,10 +609,10 @@ class Compactor:
             before_tokens,
             after_tokens,
         )
-        if level != "none" and rl.non_empty():
+        if level not in ("none", "micro") and rl.non_empty():
             msgs = self._inject_retention(msgs, rl)
             logger.info("compaction phase=5 retention injected")
-        if level != "none":
+        if level not in ("none", "micro"):
             anchor = build_anchor_block(messages, direction=anchor_direction)
             if anchor is not None and not any(
                 str(m.get("content") or "").startswith(ANCHOR_TAG) for m in msgs
