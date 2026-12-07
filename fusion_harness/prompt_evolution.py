@@ -13,6 +13,7 @@ import hashlib
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
+from fusion_harness.attribution import attribute_checks
 from fusion_harness.evolution_memory import EvolutionMemory, EvolutionRecord
 from fusion_harness.satisfiability import partition_satisfiability
 from fusion_harness.selection import (
@@ -106,6 +107,8 @@ def evolve_prompt(
     noise_k: float = 2.0,
     cost_ratio: Optional[float] = None,
     token_fn: Optional[Callable[[str, Dict[str, Any]], int]] = None,
+    check_fn: Optional[Callable[[str, Dict[str, Any]], Dict[str, bool]]] = None,
+    scope_regressions: bool = False,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
@@ -169,7 +172,33 @@ def evolve_prompt(
     cost_ratio units: tokens per point of mean delta, registered per
     experiment (analog of RRSI's k, default None = disabled); it
     requires token_fn (measures inference tokens for executing a
-    prompt on one fixture) and raises ValueError when missing."""
+    prompt on one fixture) and raises ValueError when missing.
+
+    check_fn enables GUARD-style atomic-check attribution (arXiv
+    2611.23476): for each prompt and fixture it returns a dict of
+    named atomic checks to pass/fail; per fixture the incumbent and
+    candidate check maps are partitioned into newly_broken (incumbent
+    passed, candidate broke it), remaining_gap (both fail), passed,
+    and improved. Attribution is EVIDENCE ONLY — it never changes the
+    keep decision (the gate stays the exact-margin rule). The verdict
+    gains round-level "newly_broken" and "remaining_gap" lists,
+    fixture-qualified ("f0:chk_b"). With no failure_fn/compact_fn, the
+    proposer's failure list from round 2 on is grouped attribution
+    ("f0 newly broken: chk_b", "f0 remaining gap: chk_a") instead of
+    raw failure lists — GUARD's NEWLY-BROKEN vs REMAINING-GAP split,
+    so the proposer learns what it broke versus what was never fixed.
+    Default None keeps behavior unchanged.
+
+    scope_regressions=True adds GUARD condition-scoping bookkeeping
+    (arXiv 2611.23476) as an E4b complement: when a KEPT candidate
+    regresses any fixture (candidate mean below incumbent mean), the
+    verdict gains "scoped_conditions" listing each regressed fixture
+    with its regression magnitude — a scoped applicability condition
+    a router can consult, instead of a global rollback. Bookkeeping
+    only: the gate decision is unchanged (a regression recorded here
+    is one the gate already accepted). Paired with anchor="record"
+    this is redundant — the anchor refuses such candidates outright.
+    Default False keeps behavior unchanged."""
 
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
@@ -216,8 +245,12 @@ def evolve_prompt(
         )
         return None
 
+    attribution_lines: List[str] = []
     for r in range(rounds):
-        failures = _failures_for(final_prompt, fixtures)
+        if check_fn is not None and failure_fn is None and compact_fn is None:
+            failures = list(attribution_lines)
+        else:
+            failures = _failures_for(final_prompt, fixtures)
         lessons = ""
         if memory is not None:
             lessons = memory.summarize_for(component)
@@ -256,6 +289,9 @@ def evolve_prompt(
         inc_means = []
         cand_means = []
         scored_names: List[str] = []
+        round_newly: List[str] = []
+        round_gap: List[str] = []
+        round_attribution: List[str] = []
         round_invalid: List[Dict[str, Any]] = []
         trial_vals: Dict[str, tuple] = {}
         for fixture in round_fixtures:
@@ -278,6 +314,19 @@ def evolve_prompt(
             inc_means.append(inc_m)
             cand_means.append(cand_m)
             scored_names.append(fixture.get("name", "?"))
+            if check_fn is not None:
+                fname = fixture.get("name", "?")
+                attr = attribute_checks(
+                    check_fn(final_prompt, fixture), check_fn(candidate, fixture)
+                )
+                round_newly.extend("%s:%s" % (fname, c) for c in attr["newly_broken"])
+                round_gap.extend("%s:%s" % (fname, c) for c in attr["remaining_gap"])
+                round_attribution.extend(
+                    "%s newly broken: %s" % (fname, c) for c in attr["newly_broken"]
+                )
+                round_attribution.extend(
+                    "%s remaining gap: %s" % (fname, c) for c in attr["remaining_gap"]
+                )
             if estimate_noise and trials > 1:
                 trial_vals.setdefault(fixture.get("name", "?"), (inc_vals, cand_vals))
         if anchor != "none" and not anchor_levels and inc_means:
@@ -323,6 +372,11 @@ def evolve_prompt(
             **({"band_floor": band_floor} if estimate_noise else {}),
         )
         kept = verdict["verdict"] == "keep"
+        if check_fn is not None:
+            verdict = dict(verdict)
+            verdict["newly_broken"] = round_newly
+            verdict["remaining_gap"] = round_gap
+            attribution_lines = round_attribution
         if kept and anchor != "none":
             violations = anchor_violations(anchor_levels, scored_names, cand_means, anchor_tol)
             if violations:
@@ -365,6 +419,24 @@ def evolve_prompt(
                     verdict["delta"],
                     threshold,
                 )
+        if kept and scope_regressions:
+            scoped = [
+                {
+                    "fixture": name,
+                    "regression": round(im - cm, 4),
+                }
+                for name, im, cm in zip(scored_names, inc_means, cand_means)
+                if cm < im
+            ]
+            verdict = dict(verdict)
+            verdict["scoped_conditions"] = scoped
+            if scoped:
+                logger.info(
+                    "prompt-evolution round=%d: kept candidate scoped to %d "
+                    "regressed fixture(s) — applicability condition recorded",
+                    r + 1,
+                    len(scoped),
+                )
         if kept and anchor == "record":
             for n, cm in zip(scored_names, cand_means):
                 anchor_levels[n] = max(anchor_levels.get(n, cm), cm)
@@ -400,6 +472,11 @@ def evolve_prompt(
                         "fixtures": len(fixtures),
                         "setup_digest": setup_digest(
                             component, final_prompt, candidate, fixtures, score_fn
+                        ),
+                        **(
+                            {"scoped_conditions": verdict["scoped_conditions"]}
+                            if "scoped_conditions" in verdict
+                            else {}
                         ),
                     },
                     provenance="fusion-harness/prompt_evolution",
