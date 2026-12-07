@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.46.1
+version: 0.47.0
 updated: 2026-12-07
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,19 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.47.0 (2026-12-07)
+
+### Added
+
+- RRSI cost rule at accept time (#258): `evolve_prompt(cost_ratio=..., token_fn=...)` refuses a gate-passing candidate when its added inference tokens per trial exceed `cost_ratio * delta_mean` — refusal verdict is `rollback` with cost evidence (`cost_violation`: `added_tokens_per_trial`, `delta_mean`, `threshold`), never a cheaper-than-incumbent candidate. Default `None` keeps behavior unchanged.
+- GUARD-style atomic-check attribution (#259): pure `attribution.attribute_checks(incumbent_checks, candidate_checks)` partitions checks into `newly_broken` / `remaining_gap` / `passed` / `improved` (asymmetric sets raise); opt-in `check_fn` adds fixture-qualified attribution to verdicts as EVIDENCE ONLY — the keep decision stays the exact-margin gate — and feeds grouped attribution lines to the proposer from round 2 on. Default `check_fn=None` unchanged.
+- SIM-style root-cause grouping (#261): `evolution_memory.root_cause_key(record)` + `EvolutionMemory.group_by_root_cause(component)` group history by recurring failure pattern (anchor-violations / cost-violation / plain) with predicted-vs-observed outcomes; failures and rollbacks never filtered. `summarize_for(component, grouped=True)` renders the grouping as a prompt digest (default False byte-identical). Cost refusals now record a `cost violation: added X > Y` observed line so grouping can see them.
+- Default compaction window for members and subagents (#862 follow-up): every non-team subagent entry point (UI definitions, API spawns, kernel orchestrator) now defaults to a 24000-token compaction window instead of no compaction + full-history resend per turn; explicit 0 keeps opt-out.
+
+### Fixed
+
+- Compactor round splitting (#866 follow-up): `_split_rounds` split only on user messages, so agent-loop runs (team members, tool loops) with no user messages after the seed formed one giant round and `_smart_truncate` was a no-op — the post-compaction floor grew monotonically. Rounds now also split on tool-calling assistant turns.
 
 ## 0.46.1 (2026-12-07)
 
