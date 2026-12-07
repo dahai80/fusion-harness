@@ -104,6 +104,8 @@ def evolve_prompt(
     anchor_tol: float = 0.05,
     estimate_noise: bool = False,
     noise_k: float = 2.0,
+    cost_ratio: Optional[float] = None,
+    token_fn: Optional[Callable[[str, Dict[str, Any]], int]] = None,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
@@ -152,7 +154,22 @@ def evolve_prompt(
     noise_k, and passed to the gate as band_floor — a candidate must
     clear REAL measurement noise, not just zero. trials == 1 carries no
     dispersion information, so the band is 0 (estimation is a no-op).
-    Default False keeps behavior unchanged (band_floor 0.0)."""
+    Default False keeps behavior unchanged (band_floor 0.0).
+
+    cost_ratio enables a cost rule at accept time (RRSI's cost rule:
+    added inference tokens per trial must be paid for by measured mean
+    gain): after the gate and anchor checks pass, the mean per-trial
+    token delta (candidate execution minus incumbent execution, via
+    token_fn) must satisfy added_tokens_per_trial <= cost_ratio *
+    delta_mean — a candidate whose token cost grows faster than its
+    measured gain is refused. Refusals are verdict="rollback" with
+    "cost_violation" naming the numbers (added tokens, delta, ratio
+    threshold) — cost evidence, not "unproven". The check never
+    refuses a candidate that costs fewer tokens than the incumbent.
+    cost_ratio units: tokens per point of mean delta, registered per
+    experiment (analog of RRSI's k, default None = disabled); it
+    requires token_fn (measures inference tokens for executing a
+    prompt on one fixture) and raises ValueError when missing."""
 
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
@@ -169,6 +186,11 @@ def evolve_prompt(
         raise ValueError("anchor must be one of: none, record, start")
     if noise_k < 0:
         raise ValueError("noise_k must be >= 0")
+    if cost_ratio is not None:
+        if cost_ratio < 0:
+            raise ValueError("cost_ratio must be >= 0")
+        if token_fn is None:
+            raise ValueError("cost_ratio requires token_fn (inference-token counter)")
     anchor_levels: Dict[str, float] = {}
 
     def _safe_score(prompt: str, fixture: Dict[str, Any]) -> Optional[float]:
@@ -315,6 +337,33 @@ def evolve_prompt(
                     anchor,
                     anchor_tol,
                     violations,
+                )
+        if kept and cost_ratio is not None:
+            token_deltas = []
+            for name in scored_names:
+                fixture = next(f for f in round_fixtures if f.get("name", "?") == name)
+                inc_tok = int(token_fn(final_prompt, fixture))
+                cand_tok = int(token_fn(candidate, fixture))
+                token_deltas.append(cand_tok - inc_tok)
+            added_per_trial = sum(token_deltas) / len(token_deltas)
+            threshold = cost_ratio * verdict["delta"]
+            if added_per_trial > threshold:
+                verdict = dict(verdict)
+                verdict["verdict"] = "rollback"
+                verdict["cost_violation"] = {
+                    "added_tokens_per_trial": added_per_trial,
+                    "delta_mean": verdict["delta"],
+                    "threshold": threshold,
+                }
+                kept = False
+                logger.warning(
+                    "prompt-evolution round=%d: cost rule refused candidate — "
+                    "added %.1f tokens/trial > cost_ratio %.3f * delta %.4f = %.4f",
+                    r + 1,
+                    added_per_trial,
+                    cost_ratio,
+                    verdict["delta"],
+                    threshold,
                 )
         if kept and anchor == "record":
             for n, cm in zip(scored_names, cand_means):
