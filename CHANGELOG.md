@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.48.0
+version: 0.49.0
 updated: 2026-12-07
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,14 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.49.0 (2026-12-07)
+
+### Added
+
+- Micro-compact level for cheap reclaim below manual tier (#269): a new `micro` compaction tier (`CompactionConfig.micro_buffer`, default 8000) fires between manual and none and runs only the cheap reclaim stages — oversized tool-result truncation, old-round tool-result clearing, survival contract. It skips LLM summarization, retention extraction/injection, and anchor injection, so the frequent path keeps the prompt prefix stable (anchor injection invalidates the KV-cache prefix every time it fires).
+- Durable LLM step replay (#270): `replay.with_replay(cache, call, ...)` records step results in an sqlite `LLMReplayCache` keyed by `llm_replay_key` (sha256 of model + full message list + node label — no suffix window, so steps sharing a tail cannot alias). On checkpoint restore a completed-but-uncommitted step replays its recorded result instead of re-calling fusion-mlx; a hit never re-invokes the engine and skips `post_llm`, so replayed steps are never re-billed. Opt-in via explicit cache.
+- Opt-in grouped root-cause lessons in evolve_prompt (#271): `evolve_prompt(grouped_lessons=True)` feeds the proposer the #261 grouped digest — recurring failure patterns with counts and a predicted-vs-observed sample — instead of the raw digest, closing the missing wire so the proposer can see and stop repeating a refusal pattern. Default `False` keeps the raw digest byte-identical.
 
 ## 0.48.0 (2026-12-07)
 
