@@ -20,6 +20,8 @@ source_of_truth:
 
 ### Added
 
+- Micro-compact level: `CompactionConfig.micro_buffer` (default 8000) adds a `micro` tier below `manual` — `should_compact()` returns `micro` once tokens pass `window - micro_buffer` (disabled when the threshold falls outside `(0, warning threshold)`). `compact(level="micro")` runs the cheap reclaim stages only (microcompact truncation, tool-result clearing, survival contract) and skips LLM summarization, retention extraction/injection, and anchor injection, keeping the prompt prefix cache-stable on this frequent path; `_smart_truncate` remains as the over-budget safety net. Contract §4 updated.
+
 - Work-item context propagation (#264, fixes #264; plan `architecture/task-efficiency-1207.md` §2/§7): `work_context.WorkContext(work_item_id, attempt_id, arm)` — the trusted-process identity triple for task-efficiency accounting. Persist-with-job via `to_record()`/`from_record()` (queue dispatch and recovery carry the record across processes — thread-local-only propagation rejected); a retry after recovery re-attaches to the same `work_item_id` via `retry_context()` (same item, fresh `attempt_id`); `fan_out(ctx, n)` shares the work item across parallel sub-calls with distinct attempts; `ContextualBudget` tags every `record_usage` with the bound context; both funnel `_emit` paths enrich lifecycle events with present fields — absence stays absent (downstream `unattributed` bucket, never fabricated). `work_item_id` mandatory (`WorkContextError`), never guessed from prompt hash.
 
 > Note: the v0.47.0 entries for per-member compaction windows (#862) and compactor round splitting (#866) describe kernel commits that landed on trunk only in this cycle via #265 — trunk code now matches the documented behavior.
