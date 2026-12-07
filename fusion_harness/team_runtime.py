@@ -84,6 +84,12 @@ _TASK_STATUSES = ("todo", "queued", "in_progress", "blocked", "done", "cancelled
 _TASK_TRANSITIONS = {
     ("todo", "in_progress"),
     ("in_progress", "done"),
+    # Issue #866 follow-up: a failed/capped member dispatch returns the task
+    # to the pick pool. Without this edge the task wedged in_progress —
+    # invisible to _pick_task — and the lead's only escape was a replan that
+    # spawned duplicate tasks (observed: t12/t13/t14 ballooning in an old
+    # registry).
+    ("in_progress", "todo"),
     ("todo", "blocked"),
     ("in_progress", "blocked"),
     ("blocked", "in_progress"),
