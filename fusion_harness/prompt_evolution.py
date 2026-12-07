@@ -108,6 +108,7 @@ def evolve_prompt(
     cost_ratio: Optional[float] = None,
     token_fn: Optional[Callable[[str, Dict[str, Any]], int]] = None,
     check_fn: Optional[Callable[[str, Dict[str, Any]], Dict[str, bool]]] = None,
+    scope_regressions: bool = False,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
@@ -186,7 +187,18 @@ def evolve_prompt(
     ("f0 newly broken: chk_b", "f0 remaining gap: chk_a") instead of
     raw failure lists — GUARD's NEWLY-BROKEN vs REMAINING-GAP split,
     so the proposer learns what it broke versus what was never fixed.
-    Default None keeps behavior unchanged."""
+    Default None keeps behavior unchanged.
+
+    scope_regressions=True adds GUARD condition-scoping bookkeeping
+    (arXiv 2611.23476) as an E4b complement: when a KEPT candidate
+    regresses any fixture (candidate mean below incumbent mean), the
+    verdict gains "scoped_conditions" listing each regressed fixture
+    with its regression magnitude — a scoped applicability condition
+    a router can consult, instead of a global rollback. Bookkeeping
+    only: the gate decision is unchanged (a regression recorded here
+    is one the gate already accepted). Paired with anchor="record"
+    this is redundant — the anchor refuses such candidates outright.
+    Default False keeps behavior unchanged."""
 
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
@@ -407,6 +419,24 @@ def evolve_prompt(
                     verdict["delta"],
                     threshold,
                 )
+        if kept and scope_regressions:
+            scoped = [
+                {
+                    "fixture": name,
+                    "regression": round(im - cm, 4),
+                }
+                for name, im, cm in zip(scored_names, inc_means, cand_means)
+                if cm < im
+            ]
+            verdict = dict(verdict)
+            verdict["scoped_conditions"] = scoped
+            if scoped:
+                logger.info(
+                    "prompt-evolution round=%d: kept candidate scoped to %d "
+                    "regressed fixture(s) — applicability condition recorded",
+                    r + 1,
+                    len(scoped),
+                )
         if kept and anchor == "record":
             for n, cm in zip(scored_names, cand_means):
                 anchor_levels[n] = max(anchor_levels.get(n, cm), cm)
@@ -442,6 +472,11 @@ def evolve_prompt(
                         "fixtures": len(fixtures),
                         "setup_digest": setup_digest(
                             component, final_prompt, candidate, fixtures, score_fn
+                        ),
+                        **(
+                            {"scoped_conditions": verdict["scoped_conditions"]}
+                            if "scoped_conditions" in verdict
+                            else {}
                         ),
                     },
                     provenance="fusion-harness/prompt_evolution",
