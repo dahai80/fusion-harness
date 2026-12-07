@@ -58,7 +58,7 @@ Rules:
 ## 5. Environment Variables
 | Variable | Default | Effect |
 |---|---|---|
-| `FUSION_FUNNEL_PERMISSIONS=off` | unset | **Opt-out of permission enforcement** (headless/CI). Every skipped call logs `permission enforcement DISABLED via ...`. |
+| `FUSION_FUNNEL_PERMISSIONS=off` | unset | **Opt-out of permission enforcement** (headless/CI). Every skipped call logs `permission enforcement DISABLED via ...`. Breaking 0.2.0 change: enforcement flipped from opt-in (`FUSION_FUNNEL_REQUIRE_PERMISSIONS=1` to enable) to opt-out. |
 | `FUSION_FUNNEL_REQUIRE_PERMISSIONS` | unset | `0/false/no/off/disabled` = same opt-out (legacy name). Any other value is ignored — enforcement is on by default. |
 | `FUSION_PERMISSION_MODE` | unset | Arms the engine with a mode; un-armed engines pass through loudly |
 | `FUSION_PERMISSION_PASSTHROUGH=0` | passthrough on | Un-armed engine asks instead of allowing |
@@ -67,7 +67,7 @@ Rules:
 | `FUSION_HOOKS_ALLOW_COMMAND=1` | unset | Enables command-type hooks |
 | `FUSION_HOOK_MAX_MS` | `50` | Per-fire hook chain budget |
 | `FUSION_COMPACT_MLX=0` | enabled | Disables LLM summarization (deterministic only) |
-Breaking default change in 0.2.0: enforcement flipped from opt-in (`FUSION_FUNNEL_REQUIRE_PERMISSIONS=1` to enable) to opt-out. Operators running headless must set `FUSION_FUNNEL_PERMISSIONS=off` (or `FUSION_FUNNEL_REQUIRE_PERMISSIONS=0`).
+| `FUSION_COMPACT_LLM=1` | disabled | Opts in to gateway LLM summarization (#257: default deterministic local extractor; opted-in spend metered via `Compactor(budget=...)`, capped by `llm_token_budget`, audited as `compaction mode=<deterministic|llm> in_tokens=N out_tokens=N`) |
 ## 6. Segmented Tool Pipeline (0.3.0, issue #5)
 `ToolPipeline.run()` is an alternative admission+execution spine to `ToolFunnel.admit()` — segmented with ordering invariants:
 1. **pre-execute** waterfall: `pre_hook` (rewrite args / raise `PipelineBlocked`), then `permission_engine.evaluate` (deny short-circuits before guards; ask sets approval-required)
