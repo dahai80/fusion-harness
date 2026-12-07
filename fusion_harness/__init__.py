@@ -181,6 +181,15 @@ from fusion_harness.termination_guard import (
     TerminationGuard,
     StopDecisionRecord,
 )
+from fusion_harness.work_context import (
+    ContextualBudget,
+    WorkContext,
+    WorkContextError,
+    bind as bind_work_context,
+    context_fields as work_context_fields,
+    fan_out as fan_out_work_context,
+    retry_context as retry_work_context,
+)
 from fusion_harness.dag_node import (
     BaseNode,
     NodeRegistry,
@@ -431,6 +440,13 @@ __all__ = [
     "ResourceRegistry",
     "TerminationGuard",
     "StopDecisionRecord",
+    "ContextualBudget",
+    "WorkContext",
+    "WorkContextError",
+    "bind_work_context",
+    "work_context_fields",
+    "fan_out_work_context",
+    "retry_work_context",
     "SandboxRunner",
     "SandboxExecRunner",
     "LifecycleBus",
