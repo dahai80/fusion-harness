@@ -223,9 +223,16 @@ class TeamRuntime:
         topology_selector: Optional[TopologySelector] = None,
         budget_ref=None,
         duplicate_threshold: Optional[int] = None,
+        parent_tools=None,
+        parent_mode: str = "default",
     ) -> None:
         self.definition = definition
         self.runner = runner or SubagentRunner(bus=bus)
+        # Issue #273: dispatcher-side tool surface + permission mode handed
+        # to every member run; members narrow it via their tool_allowlist
+        # and permission_mode (SubagentRunner.narrow_* never widens).
+        self.default_parent_tools = list(parent_tools or [])
+        self.default_parent_mode = parent_mode or "default"
         self.bus = bus
         self.state_dir = state_dir or os.path.join(".fusion-teams", definition.name)
         self._lifecycle = "DEFINED"
@@ -519,7 +526,14 @@ class TeamRuntime:
         return "\n\n".join(sections) + "\n\n" + objective
 
     async def run_member(
-        self, member: TeamMember, task_id: str, brief: SpawnBrief, agent_fn, depth: int = 1
+        self,
+        member: TeamMember,
+        task_id: str,
+        brief: SpawnBrief,
+        agent_fn,
+        depth: int = 1,
+        parent_tools=None,
+        parent_mode: Optional[str] = None,
     ) -> SubagentResult:
         """Enforce the brief contract, stack member constraints (can only
         tighten), run through SubagentRunner; the result summary lands on
@@ -616,9 +630,18 @@ class TeamRuntime:
             stream.append("prompt", {**base_payload, "text": prompt})
         self._emit("team.member.started", {"member": member.name, "task_id": task_id})
 
+        tool_trace: List[str] = []
+
         def _sink(event_type: str, payload: dict) -> None:
             if stream is not None:
                 stream.append(event_type, {**base_payload, **_redact(payload)})
+            if event_type == "tool_call":
+                # Issue #273: keep tool name + args text so declared output
+                # artifacts can be verified against actual tool activity.
+                tool_trace.append(
+                    "%s %s"
+                    % (payload.get("tool", ""), payload.get("args", payload.get("input", "")))
+                )
             if self.duplicate_threshold is not None and event_type == "tool_call":
                 self._record_tool_call(task_id, member.name, payload)
 
@@ -632,9 +655,20 @@ class TeamRuntime:
 
         steer_queue: asyncio.Queue = asyncio.Queue()
         self._supplement_queues[task_id] = steer_queue
+        # Issue #273: effective tool surface + mode for this run — per-call
+        # override wins, else the dispatcher-level defaults from __init__.
+        effective_tools = list(
+            parent_tools if parent_tools is not None else self.default_parent_tools
+        )
+        effective_mode = parent_mode or self.default_parent_mode
         try:
             result = await self.runner.run(
-                spec, _wrapped, event_sink=_sink, steer_queue=steer_queue
+                spec,
+                _wrapped,
+                event_sink=_sink,
+                steer_queue=steer_queue,
+                parent_tools=effective_tools,
+                parent_mode=effective_mode,
             )
         finally:
             self._supplement_queues.pop(task_id, None)
@@ -660,6 +694,32 @@ class TeamRuntime:
                 },
             )
             stream.close()
+        # Issue #273: artifact contract — a member that declares output
+        # artifacts must have written them via a tool call. A "completed"
+        # run with no tool activity touching any declared artifact is
+        # downgraded to failed: prose answers are not products. Opt-in only
+        # (empty output_artifacts keeps legacy behavior).
+        if member.output_artifacts and result.status == "completed":
+            trace_text = "\n".join(tool_trace)
+            missing = [a for a in member.output_artifacts if str(a) not in trace_text]
+            if missing:
+                logger.warning(
+                    "member %s task %s completed without writing artifacts %s",
+                    member.name,
+                    task_id,
+                    missing,
+                )
+                result = SubagentResult(
+                    subagent_id=result.subagent_id,
+                    name=result.name,
+                    status="failed",
+                    summary=result.summary,
+                    turns=result.turns,
+                    tokens_spent=result.tokens_spent,
+                    error="declared output artifacts not written by any tool call: %s"
+                    % ", ".join(missing),
+                    usage=result.usage,
+                )
         task = self._require_task(task_id)
         results = task.metadata.setdefault("results", [])
         results.append(

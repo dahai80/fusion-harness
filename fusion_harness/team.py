@@ -50,6 +50,12 @@ class TeamMember:
     # through to SubagentSpec; research/benchmark tasks need far more than
     # the 20-turn default, so members can raise it at registration time.
     max_turns: int = 20
+    # Issue #273: output artifacts the member MUST write via a tool call.
+    # Declared here, verified in TeamRuntime.run_member: a run that ends
+    # "completed" without any tool call touching a declared artifact is
+    # downgraded to failed — a member that answered in prose produced no
+    # product. Empty list keeps legacy behavior (no verification).
+    output_artifacts: List[str] = field(default_factory=list)
     # Issue dahai80/fusion-agent-studio#862: per-member context-compaction
     # window passed through to SubagentSpec.auto_compact_window. Default ON:
     # without it members re-send their entire growing history every turn
