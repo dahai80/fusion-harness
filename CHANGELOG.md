@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.49.0
+version: 0.49.1
 updated: 2026-12-07
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.49.1 (2026-12-07)
+
+### Fixed
+
+- Members spawned with a zero-tool surface (#273): `TeamRuntime.run_member` now threads the dispatcher's tool surface and permission mode into `runner.run(..., parent_tools=..., parent_mode=...)` — ctor-level defaults (`TeamRuntime(parent_tools=..., parent_mode=...)`) with per-call overrides, narrowed by each member's `tool_allowlist` (intersection) and `permission_mode` (only tightens). Also adds opt-in `TeamMember.output_artifacts`: a completed member run whose declared artifacts were never touched by a tool call is downgraded to `failed` — prose answers are not products.
 
 ## 0.49.0 (2026-12-07)
 
