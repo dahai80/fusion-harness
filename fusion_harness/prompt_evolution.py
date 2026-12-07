@@ -14,7 +14,11 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from fusion_harness.attribution import attribute_checks
-from fusion_harness.evolution_memory import EvolutionMemory, EvolutionRecord
+from fusion_harness.evolution_memory import (
+    EvolutionMemory,
+    EvolutionRecord,
+    root_cause_key as root_cause_key,
+)
 from fusion_harness.satisfiability import partition_satisfiability
 from fusion_harness.selection import (
     anchor_violations,
@@ -463,6 +467,17 @@ def evolve_prompt(
                     + (
                         ["anchor violations: %s" % ", ".join(verdict["anchor_violations"])]
                         if "anchor_violations" in verdict
+                        else []
+                    )
+                    + (
+                        [
+                            "cost violation: added %.1f > %.4f"
+                            % (
+                                verdict["cost_violation"]["added_tokens_per_trial"],
+                                verdict["cost_violation"]["threshold"],
+                            )
+                        ]
+                        if "cost_violation" in verdict
                         else []
                     ),
                     verdict=verdict["verdict"],

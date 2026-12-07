@@ -121,13 +121,34 @@ class EvolutionMemory:
         ]
         return list(reversed(picked))[:limit]
 
-    def summarize_for(self, component: str, limit: int = 5) -> str:
+    def summarize_for(self, component: str, limit: int = 5, grouped: bool = False) -> str:
         """Optimizer-facing digest for one component. Empty string when
         nothing recorded — never pads. Rollback records render as
-        explicit avoid-lessons with their verdict visible."""
+        explicit avoid-lessons with their verdict visible.
+        grouped=True renders the SIM-style root-cause digest instead
+        (group_by_root_cause): recurring failure patterns with counts
+        and a predicted-vs-observed sample per group — proposer AND
+        selector read the same grouping."""
         picked = [r for r in self._records if r.component == component]
         if not picked:
             return ""
+        if grouped:
+            groups = self.group_by_root_cause(component)
+            lines = []
+            for g in groups:
+                s = g["sample"]
+                lines.append(
+                    "- %s x%d (e.g. change_id=%s): predicted: %s; observed: %s"
+                    % (
+                        g["key"],
+                        g["count"],
+                        s["change_id"],
+                        "; ".join(s["predicted_outcomes"]) or "unspecified",
+                        "; ".join(s["observed_outcomes"]) or "unspecified",
+                    )
+                )
+            header = "root-cause groups for %s (%d records):" % (component, len(picked))
+            return header + "\n" + "\n".join(lines)
         lines = []
         for r in picked[-limit:]:
             observed = "; ".join(r.observed_outcomes)
@@ -148,6 +169,32 @@ class EvolutionMemory:
                 return record
         return None
 
+    def group_by_root_cause(self, component: str) -> List[Dict[str, Any]]:
+        """SIM-style root-cause grouping (arXiv SIM): group one
+        component's records by recurring failure pattern — the key is
+        verdict + failure-kind tag (root_cause_key). Failures and
+        rollbacks are included, never filtered out; each group carries
+        a representative record with its predicted-vs-observed
+        outcomes. Ordered by count desc, then key. Empty list when
+        nothing recorded — never pads."""
+        groups: Dict[str, Dict[str, Any]] = {}
+        for r in self._records:
+            if r.component != component:
+                continue
+            key = root_cause_key(r)
+            g = groups.setdefault(key, {"key": key, "count": 0, "sample": None})
+            g["count"] += 1
+            if g["sample"] is None:
+                g["sample"] = {
+                    "change_id": r.change_id,
+                    "rationale": r.rationale,
+                    "predicted_outcomes": list(r.predicted_outcomes),
+                    "observed_outcomes": list(r.observed_outcomes),
+                }
+        out = sorted(groups.values(), key=lambda g: (-g["count"], g["key"]))
+        logger.debug("group_by_root_cause component=%s groups=%d", component, len(out))
+        return out
+
     def counts(self) -> Dict[str, int]:
         out = {v: 0 for v in VERDICTS}
         for r in self._records:
@@ -158,4 +205,27 @@ class EvolutionMemory:
         return len(self._records)
 
 
-__all__ = ["EvolutionMemory", "EvolutionMemoryError", "EvolutionRecord", "VERDICTS"]
+def root_cause_key(record: EvolutionRecord) -> str:
+    """Deterministic root-cause key for one record: verdict plus a
+    failure-kind tag read off observed_outcomes lines (no model, no
+    parsing beyond line prefixes). Tags: anchor-violations, cost-
+    violation, plain. The loop records refusal kinds as lines — the
+    key inherits that, so new refusal kinds must add an observed line
+    to stay visible in grouping."""
+    lines = [line for line in record.observed_outcomes if isinstance(line, str)]
+    if any(line.startswith("anchor violations") for line in lines):
+        tag = "anchor-violations"
+    elif any(line.startswith("cost violation") for line in lines):
+        tag = "cost-violation"
+    else:
+        tag = "plain"
+    return "%s|%s" % (record.verdict, tag)
+
+
+__all__ = [
+    "EvolutionMemory",
+    "EvolutionMemoryError",
+    "EvolutionRecord",
+    "VERDICTS",
+    "root_cause_key",
+]
