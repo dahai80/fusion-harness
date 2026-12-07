@@ -157,9 +157,85 @@ def run_continuity_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str,
     return result
 
 
+def run_availability_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str, Any]:
+    """Late-step decision-time availability (issue #254, arXiv 2611.10240
+    PACE): retention rate is NOT decision-time availability — a planner-guided
+    eviction keeping >99% of later-needed tokens still fails late steps. For
+    each checkpoint the trajectory declares, compact the prefix the decision
+    would actually see (messages[:turn]) and test whether the information that
+    turn needed is present AT decision time — not merely retained in the final
+    store. Deterministic regex probes, zero model calls.
+
+    trajectory: {"name", "messages", "checkpoints":
+                 [{"turn": int (messages[:turn] is the decision-time context),
+                   "id": str, "needles": [regex, ...]}],
+                 "levels": optional compaction levels (default ["warning"])}
+    """
+    messages = trajectory.get("messages") or []
+    checkpoints = trajectory.get("checkpoints") or []
+    levels = [str(lv) for lv in (trajectory.get("levels") or ["warning"])]
+    probes = 0
+    hits = 0
+    missed: List[Dict[str, Any]] = []
+    per_level: Dict[str, Dict[str, int]] = {lv: {"probes": 0, "available": 0} for lv in levels}
+    per_checkpoint: List[Dict[str, Any]] = []
+    for cp in checkpoints:
+        turn = int(cp.get("turn") or 0)
+        prefix = messages[:turn]
+        needles = [str(n) for n in (cp.get("needles") or [])]
+        cp_levels: Dict[str, bool] = {}
+        for level in levels:
+            compacted = compactor.compact(list(prefix), level=level)
+            text = compacted_text(compacted)
+            available = all(re.search(needle, text) for needle in needles)
+            cp_levels[level] = available
+            per_level[level]["probes"] += 1
+            if available:
+                per_level[level]["available"] += 1
+            for needle in needles:
+                probes += 1
+                if re.search(needle, text):
+                    hits += 1
+                else:
+                    missed.append(
+                        {
+                            "turn": turn,
+                            "id": str(cp.get("id") or ""),
+                            "needle": needle,
+                            "level": level,
+                        }
+                    )
+        per_checkpoint.append({"turn": turn, "id": str(cp.get("id") or ""), "available": cp_levels})
+        logger.info("availability checkpoint turn=%d levels=%s", turn, cp_levels)
+    rate = round(hits / probes, 4) if probes else 1.0
+    result = {
+        "name": str(trajectory.get("name") or "unnamed"),
+        "levels": levels,
+        "checkpoints": len(checkpoints),
+        "probes": probes,
+        "available": hits,
+        "availability_rate": rate,
+        "per_level": {
+            lv: round(stats["available"] / stats["probes"], 4) if stats["probes"] else 1.0
+            for lv, stats in per_level.items()
+        },
+        "missed": missed,
+        "per_checkpoint": per_checkpoint,
+    }
+    logger.info(
+        "availability eval name=%s rate=%.4f probes=%d missed=%d",
+        result["name"],
+        rate,
+        probes,
+        len(missed),
+    )
+    return result
+
+
 __all__ = [
     "run_eval",
     "run_continuity_eval",
+    "run_availability_eval",
     "load_baseline",
     "check_regression",
     "compacted_text",

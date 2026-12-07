@@ -7,8 +7,8 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.45.0
-updated: 2026-12-06
+version: 0.46.1
+updated: 2026-12-07
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
@@ -16,10 +16,17 @@ source_of_truth:
 
 # Changelog
 
-## Unreleased
+## 0.46.1 (2026-12-07)
+
+### Fixed
+
+- Compaction summarizer defaults to the deterministic local path (#257, fixes #257): a gateway-wired LLM summarization call inside the token-saving mechanism is now explicit opt-in — `CompactionConfig.llm_summarizer="llm"` or `FUSION_COMPACT_LLM=1` — never a paid cloud call by default (also restores the 100%-offline guarantee). Opted-in spend is metered through the same `record_usage(prompt, completion)` budget protocol LLMFunnel wires (`Compactor(budget=...)`) and hard-capped by `CompactionConfig.llm_token_budget` (default 2000 tokens per compaction; exceeding degrades to the deterministic extractor). One audit line per compaction: `compaction mode=<deterministic|llm> in_tokens=N out_tokens=N`.
+
+## 0.46.0 (2026-12-07)
 
 ### Added
 
+- Cache-aware compaction placement (#254): `cache_discipline.compaction_placement_report(before, after)` flags a compaction that rewrites a mid-prefix segment — any verbatim original message spliced after the common message prefix (kept recent rounds, retention re-injection, mid-history tool-result clearing) shifts positions and invalidates every later turn's KV cache (arXiv 2610.28577) — while suffix-local compaction (byte-identical head + fresh tail) passes. Every report pairs `token_savings` with `invalidation_tokens` and `net_savings`, so savings repaid as recomputation cannot be claimed; `CompactionPlacementTracker` records per-session compaction boundaries and warns loudly on mid-prefix rewrites. Decision-time availability axis (arXiv 2611.10240): `bench/compaction_eval.run_availability_eval` probes each declared checkpoint against the compacted decision-time prefix (`messages[:turn]`) and reports `availability_rate` per level alongside the continuity metric — retention is not decision-time availability. New public symbols `compaction_placement_report` / `CompactionPlacementTracker` / `estimate_context_tokens` re-exported from `fusion_harness`. Contract §50.
 - Effort-tier fanout cap enforcement (#252): `spawn_protocol.enforce_fanout(brief, config=None)` — pure `FanoutDecision` resolving the deterministic tier from `brief.metadata["estimated_tool_calls"]` and denying when requested `concurrency` exceeds `tier.workers` (briefs without an estimate stay advisory-only). `validate_brief` is the single chokepoint consumers already call: with `FUSION_HARNESS_FANOUT_ENFORCE=1` an over-cap brief raises `FanoutCapError` (fail-loud, also surfaced through `SpawnBrief.__post_init__`); default OFF keeps today's advisory warnings byte-identical. New public symbols `FanoutCapError` / `FanoutDecision` / `enforce_fanout` re-exported from `fusion_harness`.
 - Per-parameter permission rules (#251): `PermissionRule.param_patterns` maps arg key → list of ReDoS-guarded regex patterns; a rule with `param_patterns` only applies when every listed key is present and its value matches at least one pattern (non-string values matched via JSON serialization; a listed key absent from args means the rule never matches — a param-restricted deny cannot silently broaden). Wired into the deny-first scan next to `matches_role`/`matches_scope`, so a param deny beats an allow rule in any layer; rules without `param_patterns` behave byte-identically. `to_dict`/`from_dict` round-trip the field; kill switch `FUSION_PERMISSION_PARAM_RULES=0` drops deployed param rules on load (logged). Contract §2 + env table updated.
 

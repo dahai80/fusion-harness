@@ -686,6 +686,19 @@ def _budget_exceeded(budget, graph_id: str = "") -> bool:
         return bool(budget.is_exceeded())
 
 
+def billable_prompt_tokens(usage: dict | None) -> int:
+    """Issue #863 item 2: budget-meter the UNCACHED prompt only. Cached
+    prompt tokens ride the provider prefix cache (88% hit rate measured on
+    a real 80-turn member run) and are billed at a fraction of full price;
+    caps that count them at full value both overstate spend and stop runs
+    early. Uses the same payload extraction as CacheTelemetry._extract:
+    OpenAI-style prompt_tokens includes cached_tokens (subtract), while
+    Anthropic-style input_tokens already excludes cache reads (nothing to
+    subtract)."""
+    total, cached = CacheTelemetry._extract(usage or {})
+    return max(0, total - cached)
+
+
 class CacheTelemetry:
     """KV-cache axis for funnel accounting (issue #76). Splits input tokens
     into cached vs uncached from provider usage payloads, tracks hit rate
@@ -1005,7 +1018,12 @@ class LLMFunnel:
         budget = self.budget_ref
         if budget is not None and usage:
             graph_id = getattr(ctx, "graph_id", "") or ""
-            prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
+            # Issue #863 item 2: cached prompt tokens ride the provider
+            # prefix cache (measured 88% hit rate on a real member run) and
+            # are billed at a fraction of the full price — caps meter the
+            # uncached remainder only. Cache telemetry above still tracks
+            # raw totals.
+            prompt_tokens = billable_prompt_tokens(usage)
             completion_tokens = int(usage.get("completion_tokens", 0) or 0)
             try:
                 budget.record_usage(prompt_tokens, completion_tokens, graph_id=graph_id)
