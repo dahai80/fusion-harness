@@ -37,6 +37,7 @@ from fusion_harness.permissions import (
 )
 from fusion_harness.sandbox import ExecutionTier, SandboxPolicy
 from fusion_harness.stream_guard import LoopDetector
+from fusion_harness.work_context import context_fields
 
 logger = logging.getLogger(__name__)
 
@@ -532,6 +533,12 @@ class ToolFunnel:
         return out
 
     def _emit(self, domain, event: str, payload: dict, ctx) -> None:
+        # Issue #264: work-item context rides every lifecycle event when
+        # bound to the call context; absence stays absent (no fabricated
+        # keys — downstream unattributed bucket handles it).
+        fields = context_fields(ctx)
+        if fields:
+            payload = {**fields, **payload}
         try:
             self.lifecycle.emit(
                 domain, event, payload, session_id=getattr(ctx, "session_id", "") or ""
@@ -1097,6 +1104,12 @@ class LLMFunnel:
                 logger.warning("llm_after hook error: %s", e)
 
     def _emit(self, domain, event: str, payload: dict, ctx) -> None:
+        # Issue #264: work-item context rides every lifecycle event when
+        # bound to the call context; absence stays absent (no fabricated
+        # keys — downstream unattributed bucket handles it).
+        fields = context_fields(ctx)
+        if fields:
+            payload = {**fields, **payload}
         try:
             self.lifecycle.emit(
                 domain, event, payload, session_id=getattr(ctx, "session_id", "") or ""
