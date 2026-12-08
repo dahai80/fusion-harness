@@ -7,14 +7,20 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.49.1
-updated: 2026-12-07
+version: 0.50.0
+updated: 2026-12-08
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.50.0 (2026-12-08)
+
+### Added
+
+- RFC-012 stage 0 contract freeze (#278): `fusion_harness/efficiency_contract.py` pins the shared metric verdict (U = prompt_total − prompt_cached; R/O split out of bundled completions; E = U + R + O; L = prompt_total + R + O; tool input never added twice) and the `TraceRecord.metrics@1.1` settlement contract — one settlement per (tenant, work_item_id, attempt_id, turn_id, request_id), idempotent under replay, failed requests billed, unattributable usage never guessed, cancel/timeout keeps the known lower bound marked incomplete, legacy missing fields surface as coverage. Budget naming versioned: `max_compute_tokens` replaces `max_uncached_tokens`. Shared versioned fixture `fixtures/efficiency/trace_metrics_v1.1.json` makes expected totals and tenant isolation machine-assertable by harness, gateway, ops and eval. Contract doc: `docs/efficiency-contract.md`.
 
 ## 0.49.1 (2026-12-07)
 
