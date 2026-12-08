@@ -73,6 +73,21 @@ pip install -e ".[test]"
 from fusion_harness import Compactor, LLMFunnel, LifecycleBus, PermissionEngine, ToolFunnel
 ```
 
+### 快速上手（issue #287）
+
+零框架、十分钟上手的 agent 演示 —— 单文件，仅依赖标准库 + `openai`
+客户端，走 fusion-gateway（`:11432`），路由日志直接展示本地/云端分流：
+
+```bash
+pip install openai
+export FUSION_GATEWAY_API_KEY=<fusion-gateway 配置中的 key>
+python examples/quickstart_agent.py            # 混合演示：总结本地文件（local）+ 生成长文（cloud）
+python examples/quickstart_agent.py --offline  # 网关 local-only 且断网：任务 1 仍通过
+```
+
+演示的唯一工具（读取 `examples/demo_data/` 下的文件）经 harness
+权限引擎校验，默认拒绝；每个任务的路由决策打印到 stdout。
+
 ## 测试
 
 ```bash

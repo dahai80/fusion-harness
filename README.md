@@ -119,6 +119,23 @@ PyPI trusted publishing.
 from fusion_harness import Compactor, LLMFunnel, LifecycleBus, PermissionEngine, ToolFunnel
 ```
 
+### Quickstart (issue #287)
+
+Zero-framework, first-10-minutes agent demo — one file, stdlib + the
+`openai` client, talking to fusion-gateway (`:11432`) so the routing log
+tells the local-vs-cloud story:
+
+```bash
+pip install openai
+export FUSION_GATEWAY_API_KEY=<key from fusion-gateway config>
+python examples/quickstart_agent.py            # hybrid demo: summarize local file (local) + long doc (cloud)
+python examples/quickstart_agent.py --offline  # local-only gateway, network dropped: task 1 still passes
+```
+
+The demo's single tool (read a file under `examples/demo_data/`) is
+permission-checked through the harness permission engine, deny-first;
+the routing decision per task is printed to stdout.
+
 ## Test
 
 ```bash
