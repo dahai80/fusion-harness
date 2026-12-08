@@ -1,3 +1,19 @@
+---
+doc_id: fusion-harness/contracts-rfc012-metrics
+product: fusion-harness
+class: platform
+entry: developer
+doc_type: contract
+title: { zh: "RFC-012 阶段 0 · 用量/结果/cohort 契约", en: "RFC-012 Stage 0 Usage/Outcome/Cohort Contract" }
+audience: developer
+status: draft
+version: 1.1
+updated: 2026-12-08
+owner: "@dahai"
+source_of_truth:
+  - docs/contracts/rfc012-trace-metrics-v1.1.md
+---
+
 # RFC-012 Stage 0 · Trace usage / outcome / cohort contract `TraceRecord.metrics@1.1`
 
 Status: frozen contract (owner approval 2026-12-08). Reference implementation:
