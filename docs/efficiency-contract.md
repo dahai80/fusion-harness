@@ -93,3 +93,24 @@ fixture `version` equals their contract version before asserting.
   BREAK; 85% or 2nd repeated error -> DEGRADE; 70% or waste > 25% ->
   WARN_COMPACT (once per window). 20% waste is a report alert, never a
   runtime action.
+
+## Stage 2a: enforce compaction and circuit boundaries (#280)
+
+`fusion_harness/enforcement.py` — runtime behavior replacing the stage 1b
+record-only mode:
+
+- `guard_tool_output()` — a single tool return above 2,000 tokens keeps
+  head/tail plus the key error stack (deterministic line walk,
+  ReDoS-safe), folds the middle, and RE-COUNTS tokens after truncation;
+  head/tail + stack still over cap are hard-cut with the token counter.
+  Raw output is spilled locally by `tool_spill` with restricted
+  permissions and retention.
+- `EnforcementEngine` — executes the stage 1b proposals: WARN_COMPACT
+  invokes the compactor ONCE per window (soft compact keeps system
+  prompt, last 3 turns, files/conclusions/todos via the wired
+  Compactor); DEGRADE flags the session; CIRCUIT_BREAK sets the stop
+  gate checked BEFORE the next model call, preserves partial results in
+  `EnforcementState`, carries a locatable reason in `break_report()`,
+  and NEVER escalates to cloud (`request_cloud_escalation()` refuses by
+  construction). Decision order unchanged from stage 1b; 20% waste
+  remains a report alert only.
