@@ -24,7 +24,7 @@ deterministic decisions — the policy transition proposal logic stays in
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fusion_harness.budget_settlement import TurnWasteTracker, propose_policy_transition
 from fusion_harness.tokens import HeuristicTokenCounter, TokenCounter
@@ -59,11 +59,6 @@ def _extract_error_stack(text: str) -> str:
     return "\n".join(block).rstrip()
 
 
-_ERROR_LINE_RE = re.compile(
-    r"^(\s*)(?:[A-Za-z_][\w\.]*(?:Error|Exception|Warning)\b|Error:|FATAL:)(.*)$", re.MULTILINE
-)
-
-
 @dataclass
 class GuardedToolOutput:
     text: str
@@ -72,6 +67,76 @@ class GuardedToolOutput:
     folded: bool
     stack_kept: bool
     hard_cut: bool
+    spill_ref: str = ""
+
+
+def guard_tool_output_with_spill(
+    text: str,
+    spill: Any = None,
+    run_id: str = "",
+    tool_name: str = "",
+    counter: Optional[TokenCounter] = None,
+    cap_tokens: int = TOOL_OUTPUT_TOKEN_CAP,
+) -> GuardedToolOutput:
+    """Guard + spill integration (#290): the raw oversized output is spilled
+    WHOLE to the local artifact store (restricted permissions, retention —
+    issue #280 scope), then the in-context copy is guarded to the token
+    cap. The handle keeps the raw content reachable without re-entering
+    context; `spill=None` degrades to plain guarding."""
+    guarded = guard_tool_output(text, counter, cap_tokens)
+    if spill is not None:
+        result = spill.maybe_spill(run_id, tool_name, text)
+        if result.get("spilled"):
+            guarded.spill_ref = result["ref"]
+            logger.info(
+                "guarded output spilled run=%s tool=%s ref=%s", run_id, tool_name, guarded.spill_ref
+            )
+    return guarded
+
+
+HARD_EVICT_UTILIZATION = 0.90
+
+
+def hard_evict_at_90(
+    messages: List[Dict[str, Any]],
+    context_window: int,
+    counter: Optional[TokenCounter] = None,
+    keep_recent_messages: int = 6,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Issue #280 scope (wired in #290): after compaction, when the window
+    utilization is still >= 90%, HARD-EVICT old thinking and stale tool
+    results from earlier turns. System prompts and the most recent turns
+    are always kept. Deterministic; returns (messages, stats)."""
+    counter = counter or HeuristicTokenCounter()
+    if not messages or context_window <= 0:
+        return messages, {"evicted": 0}
+    from fusion_harness.tokens import count_messages
+
+    used = count_messages(messages, counter)
+    if used < HARD_EVICT_UTILIZATION * context_window:
+        return messages, {"evicted": 0, "used": used}
+    system = [m for m in messages if m.get("role") == "system"]
+    rest = [m for m in messages if m.get("role") != "system"]
+    evicted = 0
+    out: List[Dict[str, Any]] = []
+    for m in rest[:-keep_recent_messages] if keep_recent_messages > 0 else rest:
+        if m.get("role") == "tool":
+            out.append({**m, "content": "[evicted: stale tool result]"})
+            evicted += 1
+        elif m.get("reasoning_content") or m.get("thinking"):
+            out.append({k: v for k, v in m.items() if k not in ("reasoning_content", "thinking")})
+            evicted += 1
+        else:
+            out.append(m)
+    new_messages = system + out + rest[-keep_recent_messages:]
+    stats = {
+        "evicted": evicted,
+        "used_before": used,
+        "used_after": count_messages(new_messages, counter),
+        "threshold": HARD_EVICT_UTILIZATION * context_window,
+    }
+    logger.info("hard evict at 90%%: %s", stats)
+    return new_messages, stats
 
 
 def _fit_text(text: str, budget_tokens: int, counter: TokenCounter, from_start: bool) -> str:
