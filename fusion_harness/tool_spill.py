@@ -15,7 +15,8 @@ calls, pure stdlib.
 import logging
 import os
 import re
-from typing import Any, Dict, List
+import time
+from typing import Any, Dict, List, Optional
 
 from fusion_harness.artifact_channel import ArtifactStore
 
@@ -38,11 +39,18 @@ class ToolOutputSpill:
         store: ArtifactStore,
         max_in_context_bytes: int = DEFAULT_MAX_IN_CONTEXT_BYTES,
         preview_bytes: int = DEFAULT_PREVIEW_BYTES,
+        retention_ttl_seconds: float = 0.0,
+        max_spills: int = 0,
     ) -> None:
         self.store = store
         self.max_in_context_bytes = max_in_context_bytes
         self.preview_bytes = preview_bytes
-        # Run-scoped telemetry: {"run_id", "ref", "tool", "bytes"}
+        # Issue #290: raw spilled logs are local-only with restricted
+        # permissions and retention — TTL (0 = never expires) plus a cap on
+        # kept spills (0 = unlimited), enforced by prune().
+        self.retention_ttl_seconds = max(0.0, float(retention_ttl_seconds))
+        self.max_spills = max(0, int(max_spills))
+        # Run-scoped telemetry: {"run_id", "ref", "tool", "bytes", "created"}
         self.spills: List[Dict[str, Any]] = []
 
     # ---------- spill ----------
@@ -62,12 +70,17 @@ class ToolOutputSpill:
                 "spill write failed run=%s tool=%s: %s — passing through", run_id, tool_name, exc
             )
             return {"spilled": False, "output": output, "spill_error": str(exc)[:120]}
+        try:
+            os.chmod(self.store.artifact_path(ref), 0o600)
+        except OSError as exc:
+            logger.warning("spill chmod failed ref=%s: %s", ref, exc)
         preview = _preview(text, self.preview_bytes)
         entry = {
             "run_id": run_id,
             "ref": ref,
             "tool": tool_name,
             "bytes": len(text.encode("utf-8")),
+            "created": time.time(),
         }
         self.spills.append(entry)
         logger.info(
@@ -84,6 +97,36 @@ class ToolOutputSpill:
             "head": preview["head"],
             "tail": preview["tail"],
         }
+
+    # ---------- retention (#290) ----------
+
+    def prune(self, now: Optional[float] = None) -> int:
+        """Enforce retention: drop spills older than the TTL, then the
+        oldest spills over the cap. Returns the number of pruned spills;
+        missing files count as pruned (already gone)."""
+        now = time.time() if now is None else float(now)
+        expired = []
+        if self.retention_ttl_seconds > 0:
+            expired = [e for e in self.spills if now - e["created"] > self.retention_ttl_seconds]
+        kept = [e for e in self.spills if e not in expired]
+        over = max(0, len(kept) - self.max_spills) if self.max_spills > 0 else 0
+        pruned = expired + kept[:over]
+        for entry in pruned:
+            self._delete(entry["ref"])
+        self.spills = [e for e in self.spills if e not in pruned]
+        if pruned:
+            logger.info("spill retention pruned %d artifact(s)", len(pruned))
+        return len(pruned)
+
+    def _delete(self, ref: str) -> None:
+        try:
+            path = self._resolve(ref)
+            os.remove(path)
+            tags = path + ".tags"
+            if os.path.exists(tags):
+                os.remove(tags)
+        except (SpillError, OSError) as exc:
+            logger.debug("spill prune skipped ref=%s: %s", ref, exc)
 
     # ---------- grep-back ----------
 

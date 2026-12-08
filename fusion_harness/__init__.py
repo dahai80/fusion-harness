@@ -207,6 +207,8 @@ from fusion_harness.enforcement import (
     EnforcementState,
     GuardedToolOutput,
     guard_tool_output,
+    guard_tool_output_with_spill,
+    hard_evict_at_90,
 )
 from fusion_harness.efficiency_contract import (
     BudgetLimits,
@@ -486,6 +488,8 @@ __all__ = [
     "EnforcementState",
     "GuardedToolOutput",
     "guard_tool_output",
+    "guard_tool_output_with_spill",
+    "hard_evict_at_90",
     "BalanceExceeded",
     "TaskBudgetLedger",
     "TurnWasteTracker",
