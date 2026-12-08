@@ -202,6 +202,12 @@ from fusion_harness.budget_settlement import (
     propose_policy_transition,
     project_to_settlements,
 )
+from fusion_harness.enforcement import (
+    EnforcementEngine,
+    EnforcementState,
+    GuardedToolOutput,
+    guard_tool_output,
+)
 from fusion_harness.efficiency_contract import (
     BudgetLimits,
     ContractError,
@@ -476,6 +482,10 @@ __all__ = [
     "compute_usage_metrics",
     "load_efficiency_fixture",
     "migrate_budget_name",
+    "EnforcementEngine",
+    "EnforcementState",
+    "GuardedToolOutput",
+    "guard_tool_output",
     "BalanceExceeded",
     "TaskBudgetLedger",
     "TurnWasteTracker",
