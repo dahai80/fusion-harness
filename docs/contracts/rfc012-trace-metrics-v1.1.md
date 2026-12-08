@@ -1,9 +1,9 @@
 ---
-doc_id: fusion-harness/contracts-rfc012-metrics
+doc_id: fusion-harness/architecture/rfc012-metrics
 product: fusion-harness
 class: platform
 entry: developer
-doc_type: contract
+doc_type: architecture
 title: { zh: "RFC-012 阶段 0 · 用量/结果/cohort 契约", en: "RFC-012 Stage 0 Usage/Outcome/Cohort Contract" }
 audience: developer
 status: draft
