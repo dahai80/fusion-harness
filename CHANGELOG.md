@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.51.0
+version: 0.52.0
 updated: 2026-12-08
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.52.0 (2026-12-08)
+
+### Added
+
+- Single-file quickstart agent example (#287): `examples/quickstart_agent.py` — stdlib + openai client only, no agent framework. Talks to fusion-gateway (`:11432`) to exercise hybrid local/cloud routing; the demo's single tool (read a file under `examples/demo_data/`) is permission-checked through the harness deny-first permission engine; per-task routing decisions print to stdout from the gateway's `route decision` log (X-Fusion-Route header fallback, 429 backoff). `--offline` runs the data-sovereignty variant: local-only gateway with the network dropped and task 1 still passing.
 
 ## 0.51.0 (2026-12-08)
 
