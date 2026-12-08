@@ -99,10 +99,8 @@ def test_combined_break_and_shared_balance():
     ledger = TaskBudgetLedger("t1", "W1", balance_max_compute_tokens=2000)
     engine = EnforcementEngine()
     calls = 0
-    branch = 0
     stopped_at = None
     for turn in range(6):
-        branch = turn % 2  # two parallel branches draw the same balance
         if not engine.may_call_model()[0]:
             stopped_at = turn
             break
