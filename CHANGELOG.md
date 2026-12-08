@@ -7,14 +7,20 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.49.1
-updated: 2026-12-07
+version: 0.50.0
+updated: 2026-12-08
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.50.0 (2026-12-08)
+
+### Added
+
+- RFC-012 stage 0 contract freeze (#278): `TraceRecord.metrics@1.1` — metric formulas (U = prompt_total − prompt_cached, R/O split, E = U + R + O, L = prompt_total + R + O; tool input never added twice), idempotent settlement identity `(tenant, work_item_id, attempt_id, turn_id, request_id)`, failed requests billed on fresh request_id, uncorrelatable usage stays unattributed, cancel/timeout keeps an `incomplete` lower bound (never 0), legacy traces read null with coverage. Ships the pure-stdlib reference implementation (`fusion_harness/trace_metrics.py`), the versioned fixture set (`fixtures/rfc012/metrics-v1.1.json`) and an independent validator (`python3 -m fusion_harness.trace_metrics <fixture.json>`) for gateway/ops/eval cross-assertion. Contract doc: `docs/contracts/rfc012-trace-metrics-v1.1.md`. The versioned hard-budget field name is `max_compute_tokens` (replaces the ambiguous `max_uncached_tokens`).
 
 ## 0.49.1 (2026-12-07)
 
