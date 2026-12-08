@@ -7,14 +7,20 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.52.0
-updated: 2026-12-08
+version: 0.52.1
+updated: 2026-12-09
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.52.1 (2026-12-09)
+
+### Added
+
+- RFC-012 acceptance-audit follow-ups (#290, PR #291): `ToolOutputSpill` gains retention (`retention_ttl_seconds` + `max_spills`, `prune()` evicts expired then oldest; spilled raw-log files `chmod 0o600`); `guard_tool_output_with_spill()` wires guard + spill (in-context copy ≤ cap, raw output whole behind `spill_ref`); `hard_evict_at_90()` hard-evicts old thinking/stale tool results at 90% of the context window (system prompt + recent 6 kept); combined circuit-break + shared-balance regression test (break before 4th call, `BalanceExceeded` on parallel reserve). Also removed a duplicated dead `_ERROR_LINE_RE` block in `enforcement.py`.
 
 ## 0.52.0 (2026-12-08)
 
