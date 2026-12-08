@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.50.0
+version: 0.51.0
 updated: 2026-12-08
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,13 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.51.0 (2026-12-08)
+
+### Added
+
+- RFC-012 stage 1b attempt attribution and settlement (#279): `fusion_harness/budget_settlement.py` — `TaskBudgetLedger` reserves uncached-input + max-output from a per-task shared balance before each call (parallel branches draw the same balance and can never exceed it; over-budget calls are reduced or rejected before dispatch), settles on real usage E and releases the difference, bills failed attempts, and is idempotent on request_id under event replay. Cross-entry dispatches carry the parent `work_item_id` with distinct brain/worker roles; console-side aggregates fold through the request_id-keyed ledger with no double count. `TurnWasteTracker` records repeated error signatures, once-per-turn format failures and compaction evidence; `propose_policy_transition()` emits WARN_COMPACT/DEGRADE/CIRCUIT_BREAK as records only.
+- RFC-012 stage 2a enforcement (#280): `fusion_harness/enforcement.py` — `guard_tool_output()` keeps head/tail plus the key error stack of any tool return above 2,000 tokens (re-counted after truncation, hard cut with the token counter when still over); `EnforcementEngine` executes the decision order as runtime behavior — WARN_COMPACT compacts once per window, DEGRADE flags the session, CIRCUIT_BREAK stops before the next model call, preserves partial results and never auto-escalates to cloud.
 
 ## 0.50.0 (2026-12-08)
 
