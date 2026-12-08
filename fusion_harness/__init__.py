@@ -195,6 +195,14 @@ from fusion_harness.work_context import (
     fan_out as fan_out_work_context,
     retry_context as retry_work_context,
 )
+from fusion_harness.efficiency_contract import (
+    BudgetLimits,
+    ContractError,
+    SettlementLedger,
+    compute_usage_metrics,
+    load_fixture as load_efficiency_fixture,
+    migrate_budget_name,
+)
 from fusion_harness.dag_node import (
     BaseNode,
     NodeRegistry,
@@ -455,6 +463,12 @@ __all__ = [
     "WorkContextError",
     "bind_work_context",
     "work_context_fields",
+    "BudgetLimits",
+    "ContractError",
+    "SettlementLedger",
+    "compute_usage_metrics",
+    "load_efficiency_fixture",
+    "migrate_budget_name",
     "fan_out_work_context",
     "retry_work_context",
     "SandboxRunner",

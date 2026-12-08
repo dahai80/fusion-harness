@@ -1,0 +1,69 @@
+---
+doc_id: fusion-harness/efficiency-contract
+product: fusion-harness
+class: platform
+entry: developer
+doc_type: architecture
+title: { zh: "效率契约", en: "Efficiency Contract" }
+audience: developer
+status: draft
+version: 1.1
+updated: 2026-12-08
+owner: "@dahai"
+source_of_truth:
+  - docs/efficiency-contract.md
+requires:
+  - docs/contract.md
+---
+
+# Efficiency Contract (RFC-012 stage 0, issue #278)
+
+Frozen usage/outcome/cohort contracts shared by harness, gateway, ops and
+eval. Design decisions: `fusion-efficiency/docs/design.md`; rollout plan:
+`fusion-efficiency/docs/rollout.md`. Implementation:
+`fusion_harness/efficiency_contract.py` (pure stdlib, deterministic).
+
+## Metric formulas (the verdict)
+
+| Metric | Formula | Note |
+|---|---|---|
+| U (uncached input) | `prompt_total - prompt_cached` | |
+| R (reasoning) | explicit, or `completion_total - visible_tokens`, else 0 | split out of completion when bundled |
+| O (visible output) | `completion_total - R` | |
+| E (effective compute) | `U + R + O` | hard-cap denominator (`max_compute_tokens`) |
+| L (ledger volume) | `prompt_total + R + O` | billed/ledger denominator |
+
+Tool input is a prompt subset and is never added twice. Ratios divide
+totals, never averages of per-turn ratios; zero denominators render as
+unknown. Example: 10,000 input, 8,000 cached, 300 thinking, 200 visible
+gives E = 2,500 (not 10,500).
+
+## Write contract `TraceRecord.metrics@1.1`
+
+- Exactly one settlement per `(tenant, work_item_id, attempt_id, turn_id,
+  request_id)`; replaying the same delivery never double-counts.
+- A new model request (including failed ones) gets a new `request_id` and
+  is billed (`status: "failed"` still settles its real usage).
+- Unattributable usage (missing tenant or work_item_id) stays in the
+  `unattributed` bucket — never guessed.
+- Streaming settles on the final frame; cancel/timeout/crash keeps the
+  known lower bound marked `status: "incomplete"`, never 0.
+- Legacy traces read missing fields as `null`; coverage is surfaced
+  (`SettlementLedger.coverage()`), missing evidence never promotes.
+- Versioned budget naming: `max_compute_tokens` (hard cap on E) replaces
+  the ambiguous `max_uncached_tokens` (`migrate_budget_name()`).
+
+## Shared versioned fixture
+
+`fixtures/efficiency/trace_metrics_v1.1.json` — one fixture covering
+reasoning completions, cache hits, failed requests, cancellations,
+duplicate deliveries, same-named tasks under two tenants, and one
+unattributable record. Its `expected` block (per-tenant totals, coverage)
+is machine-assertable by harness, gateway, ops and eval independently
+via `load_fixture()` + `SettlementLedger`. Consumers MUST verify the
+fixture `version` equals their contract version before asserting.
+
+## API surface
+
+`compute_usage_metrics`, `SettlementLedger` (settle/totals/coverage),
+`BudgetLimits`, `migrate_budget_name`, `load_fixture`, `ContractError`.
