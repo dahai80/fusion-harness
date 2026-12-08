@@ -195,6 +195,13 @@ from fusion_harness.work_context import (
     fan_out as fan_out_work_context,
     retry_context as retry_work_context,
 )
+from fusion_harness.budget_settlement import (
+    BalanceExceeded,
+    TaskBudgetLedger,
+    TurnWasteTracker,
+    propose_policy_transition,
+    project_to_settlements,
+)
 from fusion_harness.efficiency_contract import (
     BudgetLimits,
     ContractError,
@@ -469,6 +476,11 @@ __all__ = [
     "compute_usage_metrics",
     "load_efficiency_fixture",
     "migrate_budget_name",
+    "BalanceExceeded",
+    "TaskBudgetLedger",
+    "TurnWasteTracker",
+    "propose_policy_transition",
+    "project_to_settlements",
     "fan_out_work_context",
     "retry_work_context",
     "SandboxRunner",
