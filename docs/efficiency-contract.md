@@ -67,3 +67,29 @@ fixture `version` equals their contract version before asserting.
 
 `compute_usage_metrics`, `SettlementLedger` (settle/totals/coverage),
 `BudgetLimits`, `migrate_budget_name`, `load_fixture`, `ContractError`.
+
+## Stage 1b: attribute attempts and settle against task budgets (#279)
+
+`fusion_harness/budget_settlement.py` (record-only; enforcement is stage 2a):
+
+- `TaskBudgetLedger` — per-task shared compute balance
+  (`balance_max_compute_tokens`, hard cap on E). `plan_request()` reduces
+  max_output or rejects BEFORE dispatch; `reserve()` holds
+  uncached_estimate + max_output so parallel branches draw the same
+  balance and can never exceed it; `settle()` charges real E and releases
+  the unused difference; failed attempts bill their actual compute;
+  idempotent on request_id — event replay yields identical totals.
+- Cross-entry dispatches carry the parent `work_item_id` with distinct
+  `entry_role` (brain) / `executor_role` (worker) fields; the parent
+  total equals the sum of UNIQUE requests (`project_to_settlements`
+  folds console-side aggregates through the request_id-keyed ledger —
+  no double count).
+- `TurnWasteTracker` — turn-level waste fields: repeated error
+  signatures, protocol/format failures counted once per turn,
+  compaction evidence.
+- `propose_policy_transition()` — WARN_COMPACT / DEGRADE /
+  CIRCUIT_BREAK as RECORDS ONLY (`enforced: false`), decision order per
+  design: limit hit or 3rd repeated error without effective diff ->
+  BREAK; 85% or 2nd repeated error -> DEGRADE; 70% or waste > 25% ->
+  WARN_COMPACT (once per window). 20% waste is a report alert, never a
+  runtime action.
