@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.52.1
+version: 0.52.2
 updated: 2026-12-09
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.52.2 (2026-12-09)
+
+### Fixed
+
+- `EnforcementEngine` now auto-invokes the #290 maintenance helpers inside its own entry point (#293, PR #294): `observe(..., messages=…, context_window=…, counter=…)` runs `hard_evict_at_90` at ≥90% utilization (caller's list mutated in place, `HARD_EVICT` transition recorded), and a wired `spill` store is `prune()`d on every `observe()` even when no policy transition fires. Absent args keep exact prior behavior.
 
 ## 0.52.1 (2026-12-09)
 
