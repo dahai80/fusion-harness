@@ -309,6 +309,15 @@ class TeamRuntime:
         if self._lifecycle != "ACTIVE":
             raise TeamStateError("team not ACTIVE (state=%s)" % self._lifecycle)
 
+    def member_spend(self) -> Dict[str, int]:
+        """Read-only view of the lifetime per-member token spend ledger
+        (issue dahai80/fusion-agent-studio#859, charged on every run_member
+        exit path). Public accessor so hosts (e.g. the agent-studio teams
+        dispatcher) can render spend bars and budget gates from the same
+        ledger the pre-dispatch gate enforces, instead of keeping a second
+        ledger that drifts — see fusion-agent-studio issue #878."""
+        return dict(self._member_spent)
+
     # ---------- task board ----------
 
     def add_task(self, task: TeamTask) -> str:
