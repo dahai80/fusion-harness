@@ -239,13 +239,59 @@ class EnforcementEngine:
         self,
         waste_tracker: Optional[TurnWasteTracker] = None,
         compactor_hook: Optional[Callable[[str], Any]] = None,
+        spill: Any = None,
     ) -> None:
         self.waste = waste_tracker or TurnWasteTracker()
         self.compactor_hook = compactor_hook
+        self.spill = spill
         self.degraded = False
         self.state = EnforcementState()
         self.transitions: List[Dict[str, Any]] = []
         self._compacted_window = False
+
+    def _maintain_context(
+        self,
+        work_item_id: str,
+        turn_id: str,
+        context_utilization: float,
+        messages: Optional[List[Dict[str, Any]]],
+        context_window: int,
+        counter: Optional[TokenCounter],
+    ) -> None:
+        """Issue #293: auto-run the library-level maintenance helpers inside
+        the engine's own entry point — 90% hard evict on the caller's message
+        list (mutated in place) and spill retention pruning. Absent args are
+        a no-op; nothing here guesses when the data is not provided."""
+        if (
+            messages is not None
+            and context_window > 0
+            and context_utilization >= HARD_EVICT_UTILIZATION
+        ):
+            new_messages, stats = hard_evict_at_90(messages, context_window, counter)
+            if stats["evicted"]:
+                messages[:] = new_messages
+                stats["work_item_id"] = work_item_id
+                stats["turn_id"] = turn_id
+                self.transitions.append(
+                    {
+                        "policy_transition": "HARD_EVICT",
+                        "work_item_id": work_item_id,
+                        "turn_id": turn_id,
+                        "stats": stats,
+                    }
+                )
+                logger.info(
+                    "enforced HARD_EVICT task=%s turn=%s evicted=%d",
+                    work_item_id,
+                    turn_id,
+                    stats["evicted"],
+                )
+        if self.spill is not None:
+            pruned = self.spill.prune()
+            if pruned:
+                logger.info(
+                    "enforced spill prune task=%s turn=%s pruned=%d", work_item_id, turn_id, pruned
+                )
 
     def observe(
         self,
@@ -256,8 +302,16 @@ class EnforcementEngine:
         limit_hit: bool = False,
         has_effective_diff: bool = True,
         error_signature: str = "",
+        messages: Optional[List[Dict[str, Any]]] = None,
+        context_window: int = 0,
+        counter: Optional[TokenCounter] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Record one observation turn and execute the proposed transition."""
+        """Record one observation turn, run context maintenance (issue #293:
+        90% hard evict + spill prune when wired), and execute the proposed
+        transition."""
+        self._maintain_context(
+            work_item_id, turn_id, context_utilization, messages, context_window, counter
+        )
         repeated = (
             self.waste.record_error(work_item_id, turn_id, error_signature)
             if error_signature

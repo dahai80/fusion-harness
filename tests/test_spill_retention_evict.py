@@ -137,3 +137,49 @@ def test_combined_break_and_shared_balance():
 def test_guard_alone_still_works():
     g = guard_tool_output("small")
     assert g.text == "small" and g.spill_ref == ""
+
+
+def test_engine_auto_hard_evict_on_observe():
+    """Issue #293: observe() with messages + window auto-runs the 90% evict
+    and mutates the caller's list in place."""
+    counter = HeuristicTokenCounter()
+    messages = [{"role": "system", "content": "sys prompt"}]
+    for i in range(50):
+        messages.append(
+            {"role": "assistant", "content": "turn %d" % i, "reasoning_content": "thinking " * 200}
+        )
+        messages.append({"role": "tool", "content": "tool result " * 200, "tool_call_id": str(i)})
+    engine = EnforcementEngine()
+    engine.observe(
+        "W1",
+        "t1",
+        context_utilization=0.95,
+        messages=messages,
+        context_window=8000,
+        counter=counter,
+    )
+    assert any("[evicted" in m.get("content", "") for m in messages), "in-place evict ran"
+    evict = [t for t in engine.transitions if t["policy_transition"] == "HARD_EVICT"]
+    assert len(evict) == 1 and evict[0]["stats"]["evicted"] > 0
+
+
+def test_engine_auto_spill_prune_on_observe():
+    """Issue #293: wired spill store is pruned on every observe(), even when
+    no policy transition fires (cap eviction, no TTL needed)."""
+    spill = _spill(max_spills=1)
+    spill.maybe_spill("run1", "toolA", "a" * 10000)
+    oldest = spill.spills[0]["ref"]
+    spill.maybe_spill("run2", "toolA", "b" * 10000)
+    engine = EnforcementEngine(spill=spill)
+    engine.observe("W1", "t1", context_utilization=0.5)
+    assert oldest not in [e["ref"] for e in spill.spills], "over-cap spill pruned"
+    assert len(spill.spills) == 1
+
+
+def test_engine_noop_without_maintenance_args():
+    engine = EnforcementEngine()
+    messages = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
+    before = [dict(m) for m in messages]
+    engine.observe("W1", "t1", context_utilization=0.95)
+    assert messages == before, "no messages arg -> no mutation"
+    assert not [t for t in engine.transitions if t["policy_transition"] == "HARD_EVICT"]
