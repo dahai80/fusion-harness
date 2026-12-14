@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.53.0
+version: 0.53.1
 updated: 2026-12-14
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.53.1 (2026-12-14)
+
+### Fixed
+
+- Quickstart demo blank answer on local models (#301, PR #302): `examples/quickstart_agent.py` gains `answer_text(msg)` — `content` wins when present, falls back to `reasoning_content` when a thinking model (Qwen3.x via fusion-mlx) returns empty `content`; the first task (summarize local file, routed LOCAL) now prints the answer.
 
 ## 0.53.0 (2026-12-14)
 
