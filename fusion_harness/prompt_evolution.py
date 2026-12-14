@@ -19,6 +19,7 @@ from fusion_harness.evolution_memory import (
     EvolutionRecord,
     root_cause_key as root_cause_key,
 )
+from fusion_harness.falsified import hypothesis_fingerprint
 from fusion_harness.satisfiability import partition_satisfiability
 from fusion_harness.selection import (
     anchor_violations,
@@ -114,6 +115,9 @@ def evolve_prompt(
     check_fn: Optional[Callable[[str, Dict[str, Any]], Dict[str, bool]]] = None,
     scope_regressions: bool = False,
     grouped_lessons: bool = False,
+    environment_probe: Optional[Callable[[], Dict[str, Any]]] = None,
+    min_pairs: int = 0,
+    falsified_ledger: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
@@ -268,6 +272,41 @@ def evolve_prompt(
             lessons = memory.summarize_for(component, grouped=grouped_lessons)
         proposal = propose(final_prompt, failures, lessons)
         candidate = proposal.get("prompt") or final_prompt
+        fingerprint = hypothesis_fingerprint(component, final_prompt, candidate)
+        if environment_probe is not None:
+            probe = environment_probe()
+            if not probe.get("valid", True):
+                logger.warning(
+                    "prompt-evolution round=%d: environment invalid (%s) — "
+                    "hypothesis NOT evaluated and NOT blacklisted",
+                    r + 1,
+                    probe.get("reason", "unspecified"),
+                )
+                round_log.append(
+                    {
+                        "verdict": "rollback",
+                        "verdict_class": "reject",
+                        "environment": probe,
+                        "hypothesis_fingerprint": fingerprint,
+                    }
+                )
+                continue
+        if falsified_ledger is not None and falsified_ledger.seen(fingerprint):
+            logger.info(
+                "prompt-evolution round=%d: hypothesis fingerprint %s already "
+                "falsified — skipping without scoring",
+                r + 1,
+                fingerprint[:12],
+            )
+            round_log.append(
+                {
+                    "verdict": "skip",
+                    "verdict_class": "reject",
+                    "fingerprint_seen": True,
+                    "hypothesis_fingerprint": fingerprint,
+                }
+            )
+            continue
         round_fixtures = list(fixtures)
         if satisfiability_trials > 0:
             satisfiable, zeros = partition_satisfiability(
@@ -288,6 +327,7 @@ def evolve_prompt(
                     round_log.append(
                         {
                             "verdict": "inconclusive",
+                            "verdict_class": "reject",
                             "p": 1.0,
                             "excluded_fixtures": zero_names,
                         }
@@ -357,6 +397,7 @@ def evolve_prompt(
             round_log.append(
                 {
                     "verdict": "inconclusive",
+                    "verdict_class": "reject",
                     "p": 1.0,
                     "invalid_fixtures": [f.get("name", "?") for f in round_invalid],
                 }
@@ -452,6 +493,22 @@ def evolve_prompt(
         if kept and anchor == "record":
             for n, cm in zip(scored_names, cand_means):
                 anchor_levels[n] = max(anchor_levels.get(n, cm), cm)
+        n_used = verdict.get("n_pairs_used", len(inc_means))
+        underpowered = min_pairs > 0 and n_used < min_pairs
+        if verdict["verdict"] == "keep":
+            verdict_class = "promote"
+        elif verdict["verdict"] == "inconclusive":
+            verdict_class = "reject"
+        else:
+            verdict_class = "falsified"
+        if underpowered:
+            verdict_class = "reject"
+        verdict["hypothesis_fingerprint"] = fingerprint
+        verdict["verdict_class"] = verdict_class
+        if underpowered:
+            verdict["underpowered"] = True
+        if verdict_class == "falsified" and falsified_ledger is not None:
+            falsified_ledger.add(fingerprint, reason=verdict["verdict"], round=r + 1)
         if kept:
             final_prompt = candidate
             keeps += 1
