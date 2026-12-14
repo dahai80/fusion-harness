@@ -321,12 +321,26 @@ from fusion_harness.policies import (
     idempotency_key,
 )
 from fusion_harness.trace_emitter import TraceEmitter
+from fusion_harness.routing_headers import (
+    BudgetWarnReaction,
+    RoutingContractError,
+    TierRoutingState,
+    build_headers,
+    observe_receipt,
+    react_to_budget_warn,
+)
 
 KERNEL_VERSION = "0.33.0"
 
 __all__ = [
     "KERNEL_VERSION",
     "TraceEmitter",
+    "BudgetWarnReaction",
+    "RoutingContractError",
+    "TierRoutingState",
+    "build_headers",
+    "observe_receipt",
+    "react_to_budget_warn",
     "TERMINAL_EVENTS",
     "TerminalRowTracker",
     "wire_terminal_invariant",
