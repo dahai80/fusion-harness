@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.52.2
+version: 0.52.3
 updated: 2026-12-09
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.52.3 (2026-12-14)
+
+### Added
+
+- Pure tool-call replay (survey follow-up to #270): `fusion_harness/tool_replay.py` — `ToolReplayCache` (sqlite) + `with_tool_replay(cache, execute, tool_name, args, node_label, readonly_tools)` replays results of pure (listed-readonly) tool calls keyed by `tool_replay_key` (sha256 of tool + canonical args + node, order-insensitive); effectful and unclassified tools always execute and are never recorded (external effects stay with the outbox receipt path, issue #233); execute exceptions are not recorded. Opt-in wiring, pure stdlib, contract §10 bullet added in place. Tests `tests/test_tool_replay.py` (8 cases: canonical key, classification, single-execution hit path, never-cache for effectful/unknown, no aliasing across args, cross-instance persistence, prune, no-record-on-exception).
 
 ## 0.52.2 (2026-12-09)
 

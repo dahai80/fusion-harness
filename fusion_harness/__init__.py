@@ -82,6 +82,12 @@ from fusion_harness.llm_replay import (
     llm_replay_key,
     with_replay,
 )
+from fusion_harness.tool_replay import (
+    ToolReplayCache,
+    classify_tool,
+    tool_replay_key,
+    with_tool_replay,
+)
 from fusion_harness.terminal_rows import (
     TERMINAL_EVENTS,
     TerminalRowTracker,
@@ -386,6 +392,10 @@ __all__ = [
     "LLMReplayCache",
     "llm_replay_key",
     "with_replay",
+    "ToolReplayCache",
+    "tool_replay_key",
+    "classify_tool",
+    "with_tool_replay",
     "CacheTelemetry",
     "ConfirmationPolicy",
     "CJKAwareHeuristicTokenCounter",
