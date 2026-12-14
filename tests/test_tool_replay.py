@@ -44,15 +44,25 @@ def test_pure_miss_then_hit_single_execution():
     hits = []
     r1 = asyncio.run(
         with_tool_replay(
-            cache, execute, tool_name="web_search", args={"q": "x"}, node_label="n1",
-            readonly_tools=["web_search"], on_hit=hits.append,
+            cache,
+            execute,
+            tool_name="web_search",
+            args={"q": "x"},
+            node_label="n1",
+            readonly_tools=["web_search"],
+            on_hit=hits.append,
         )
     )
     assert r1["replayed"] is False and execute.calls == 1
     r2 = asyncio.run(
         with_tool_replay(
-            cache, execute, tool_name="web_search", args={"q": "x"}, node_label="n1",
-            readonly_tools=["web_search"], on_hit=hits.append,
+            cache,
+            execute,
+            tool_name="web_search",
+            args={"q": "x"},
+            node_label="n1",
+            readonly_tools=["web_search"],
+            on_hit=hits.append,
         )
     )
     assert r2["replayed"] is True and r2["data"] == "r1"
@@ -69,7 +79,11 @@ def test_effectful_and_unknown_never_cached():
         for _ in range(2):
             asyncio.run(
                 with_tool_replay(
-                    cache, execute, tool_name=tool, args={"cmd": "ls"}, node_label="n1",
+                    cache,
+                    execute,
+                    tool_name=tool,
+                    args={"cmd": "ls"},
+                    node_label="n1",
                     readonly_tools=["web_search"],
                 )
             )
@@ -82,10 +96,24 @@ def test_different_args_do_not_alias():
     cache = ToolReplayCache()
     execute = _Counter()
     asyncio.run(
-        with_tool_replay(cache, execute, tool_name="read_file", args={"path": "/a"}, node_label="n1", readonly_tools=["read_file"])
+        with_tool_replay(
+            cache,
+            execute,
+            tool_name="read_file",
+            args={"path": "/a"},
+            node_label="n1",
+            readonly_tools=["read_file"],
+        )
     )
     asyncio.run(
-        with_tool_replay(cache, execute, tool_name="read_file", args={"path": "/b"}, node_label="n1", readonly_tools=["read_file"])
+        with_tool_replay(
+            cache,
+            execute,
+            tool_name="read_file",
+            args={"path": "/b"},
+            node_label="n1",
+            readonly_tools=["read_file"],
+        )
     )
     assert execute.calls == 2
     assert cache.stats()["entries"] == 2
@@ -97,13 +125,24 @@ def test_persist_across_instances(tmp_path):
     cache1 = ToolReplayCache(path=path)
     execute = _Counter()
     asyncio.run(
-        with_tool_replay(cache1, execute, tool_name="web_search", args={"q": "x"}, node_label="n1", readonly_tools=["web_search"])
+        with_tool_replay(
+            cache1,
+            execute,
+            tool_name="web_search",
+            args={"q": "x"},
+            node_label="n1",
+            readonly_tools=["web_search"],
+        )
     )
     cache1.close()
     cache2 = ToolReplayCache(path=path)
     r = asyncio.run(
         with_tool_replay(
-            cache2, execute, tool_name="web_search", args={"q": "x"}, node_label="n1",
+            cache2,
+            execute,
+            tool_name="web_search",
+            args={"q": "x"},
+            node_label="n1",
             readonly_tools=["web_search"],
         )
     )
@@ -116,7 +155,14 @@ def test_prune_keeps_newest():
     execute = _Counter()
     for i in range(5):
         asyncio.run(
-            with_tool_replay(cache, execute, tool_name="web_search", args={"q": f"q{i}"}, node_label="n1", readonly_tools=["web_search"])
+            with_tool_replay(
+                cache,
+                execute,
+                tool_name="web_search",
+                args={"q": f"q{i}"},
+                node_label="n1",
+                readonly_tools=["web_search"],
+            )
         )
     assert cache.stats()["entries"] == 5
     removed = cache.prune(keep_last=2)
@@ -131,7 +177,16 @@ def test_exception_not_recorded():
         raise RuntimeError("tool failed")
 
     try:
-        asyncio.run(with_tool_replay(cache, boom, tool_name="web_search", args={"q": "x"}, node_label="n1", readonly_tools=["web_search"]))
+        asyncio.run(
+            with_tool_replay(
+                cache,
+                boom,
+                tool_name="web_search",
+                args={"q": "x"},
+                node_label="n1",
+                readonly_tools=["web_search"],
+            )
+        )
     except RuntimeError:
         pass
     assert cache.stats()["entries"] == 0

@@ -66,7 +66,9 @@ class ToolReplayCache:
         self.misses = 0
         logger.info("tool replay cache ready path=%s", path)
 
-    def lookup(self, key: str, node_label: str = "", tool_name: str = "") -> Optional[Dict[str, Any]]:
+    def lookup(
+        self, key: str, node_label: str = "", tool_name: str = ""
+    ) -> Optional[Dict[str, Any]]:
         row = self._conn.execute(
             "SELECT result FROM tool_replay WHERE key = ?",
             (key,),
