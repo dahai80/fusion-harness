@@ -68,6 +68,21 @@ class TestTeamDefinition:
             _definition(lead_budget_tokens=1000, members=[_member("a", budget_tokens=5000)])
 
 
+class TestMemberSpendAccessor:
+    def test_empty_ledger(self):
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        assert rt.member_spend() == {}
+
+    def test_returns_copy_isolated_from_internal(self):
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt._member_spent["worker1"] = 12345
+        view = rt.member_spend()
+        assert view == {"worker1": 12345}
+        view["worker1"] = 0
+        view["worker2"] = 999
+        assert rt._member_spent == {"worker1": 12345}
+
+
 class TestLifecycle:
     def test_legal_path(self):
         rt = TeamRuntime(_definition(), state_dir=temp_dir())
