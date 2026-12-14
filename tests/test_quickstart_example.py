@@ -64,3 +64,25 @@ def test_tool_schema_single_tool():
     mod = _load()
     assert len(mod.TOOLS) == 1
     assert mod.TOOLS[0]["function"]["name"] == "read_file"
+
+
+def test_answer_text_falls_back_to_reasoning_content():
+    """Issue #301: Qwen3.x via fusion-mlx can return empty content with the
+    answer in reasoning_content — the demo must not print a blank answer."""
+    mod = _load()
+
+    class Msg:
+        content = None
+        reasoning_content = "Local-first AI keeps data on-device."
+
+    class PlainMsg:
+        content = "plain answer"
+        reasoning_content = "thinking..."
+
+    class EmptyMsg:
+        content = ""
+        reasoning_content = ""
+
+    assert mod.answer_text(Msg()) == "Local-first AI keeps data on-device."
+    assert mod.answer_text(PlainMsg()) == "plain answer", "content wins when present"
+    assert mod.answer_text(EmptyMsg()) == ""

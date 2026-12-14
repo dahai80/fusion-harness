@@ -166,6 +166,12 @@ def read_route_decision(offset: int, header_value: str = "") -> str:
         return "%s (%s)" % (where, why)
 
 
+def answer_text(msg) -> str:
+    """Issue #301: thinking models (Qwen3.x via fusion-mlx) can return an
+    empty content with the answer in reasoning_content — fall back to it."""
+    return str(getattr(msg, "content", None) or getattr(msg, "reasoning_content", "") or "")
+
+
 def run_task(client, name: str, user_prompt: str, expect_success: bool = True) -> bool:
     """One agent task: minimal tool-calling loop + routing decision print."""
     _log("\n=== task: %s ===" % name)
@@ -198,7 +204,7 @@ def run_task(client, name: str, user_prompt: str, expect_success: bool = True) -
             calls = msg.tool_calls or []
             if not calls:
                 _log("route: %s" % read_route_decision(offset, route_header))
-                _log("answer: %s" % (msg.content or "").strip()[:400])
+                _log("answer: %s" % answer_text(msg).strip()[:400])
                 return True
             messages.append(
                 {
