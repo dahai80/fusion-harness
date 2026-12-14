@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.53.1
+version: 0.54.0
 updated: 2026-12-14
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,13 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.54.0 (2026-12-14)
+
+### Added
+
+- Three-state verdict triage + falsified-hypothesis ledger (PR #304): `evolve_prompt` round verdicts carry `verdict_class` (`promote`/`reject`/`falsified` — a measured refutation is compounding capital, an unmeasurable refusal leaves the hypothesis free to re-run); optional `environment_probe` (invalid measurement environment → reject-class rollback before scoring) and `min_pairs` (underpowered small-n rounds → reject class); new `fusion_harness/falsified.py` with `FalsifiedLedger` (pure-stdlib jsonl) + `hypothesis_fingerprint` — identical falsified hypotheses are skipped before scoring. Backward compatible.
+- L0 freeze manifest with SHA-256 verification (PR #305): `fusion_harness/redline_manifest.py` — `RSI_REDLINE_MANIFEST.toml` pins SHA-256 digests of frozen verification-core artifacts so the optimizer never edits its own exam; `build_manifest()` (relative paths, duplicates/non-files rejected) and `verify_manifest()` (per-entry match/drift/missing + overall ok; malformed manifests raise `ManifestError`, never a silent pass). Pure stdlib (`tomllib` + `hashlib`).
 
 ## 0.53.1 (2026-12-14)
 
