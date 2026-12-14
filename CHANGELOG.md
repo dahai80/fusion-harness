@@ -7,14 +7,23 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.52.3
-updated: 2026-12-09
+version: 0.53.0
+updated: 2026-12-14
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.53.0 (2026-12-14)
+
+### Added
+
+- Client contract for gateway tier-routing headers (#297, PR #298): `fusion_harness/routing_headers.py` — `TierRoutingState` (reset-on-success escalation counter; permission/guard/policy denials are non-escalatable and block the channel instead of counting), `build_headers()` emitting `X-Fusion-Task-Context` / `X-Fusion-Escalation` / `X-Fusion-Deadline` / `X-Fusion-Tier`, `observe_receipt()` for `X-Fusion-Route-Receipt` + `X-Fusion-Budget-State: warn`, and `react_to_budget_warn()` (tighten window, stop Best-of-N). Companion to fusion-gateway#820-#823.
+- Public member-spend accessor (#296): `TeamRuntime.member_spend()` returns a defensive copy of the lifetime per-member token spend ledger so embedding hosts stop keeping a diverging second ledger.
+
+- (Also shipped in this release, detailed under 0.52.3 below: pure tool-call replay cache, #299.)
 
 ## 0.52.3 (2026-12-14)
 
