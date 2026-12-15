@@ -277,6 +277,54 @@ class Compactor:
         # Issue #257: per-compaction LLM spend, reset at each compact() entry.
         self._compaction_llm_spend = {"in_tokens": 0, "out_tokens": 0}
         self._compaction_mode = "deterministic"
+        # Issue #315: agent-authored durable memory — pinned segments that survive
+        # all compaction paths. Session-scoped; injected as system segments at
+        # the head of the context window before every compaction.
+        self._durable_memories: dict[str, str] = {}
+
+    def remember_durable(self, key: str, content: str) -> None:
+        """Issue #315: agent marks a piece of context as durable — it survives
+        all compaction paths and appears as a system segment in every subsequent
+        prompt. Session-scoped; use MemoryBridge for cross-session persistence."""
+        self._durable_memories[key] = content
+        logger.info("durable memory stored: key=%s len=%d", key, len(content))
+
+    def forget_durable(self, key: str) -> bool:
+        """Issue #315: remove a durable memory by key. Returns True if it existed."""
+        return self._durable_memories.pop(key, None) is not None
+
+    def durable_memories(self) -> dict[str, str]:
+        """Issue #315: introspection — list all durable memories."""
+        return dict(self._durable_memories)
+
+    def _durable_system_segments(self) -> list[dict]:
+        """Issue #315: durable memories as system segments (survive compaction)."""
+        if not self._durable_memories:
+            return []
+        return [
+            {"role": "system", "content": f"[Durable memory: {key}] {content}"}
+            for key, content in self._durable_memories.items()
+        ]
+
+    def _inject_durable_memories(self, messages: list[dict]) -> list[dict]:
+        """Issue #315: inject durable memories at the head of the context window
+        (after any existing system messages, before the first user message)."""
+        segments = self._durable_system_segments()
+        if not segments:
+            return messages
+        # find the insertion point: after the last system message
+        insert_at = 0
+        for i, m in enumerate(messages):
+            if m.get("role") == "system":
+                insert_at = i + 1
+            else:
+                break
+        # skip segments already present (idempotent injection)
+        existing = {str(m.get("content") or "") for m in messages if m.get("role") == "system"}
+        new_segments = [s for s in segments if s["content"] not in existing]
+        if not new_segments:
+            return messages
+        return messages[:insert_at] + new_segments + messages[insert_at:]
 
     def _persist_summary(self, summary: str, original_count: int) -> None:
         if self.memory_engine is None or not summary:
@@ -601,6 +649,9 @@ class Compactor:
         if level == "error" and self.estimate_tokens(msgs) >= self.config.error_threshold():
             msgs = self._hard_compact(msgs, summarize)
         msgs = self._apply_survival_contract(messages, msgs)
+        # Issue #315: durable memories survive compaction — injected as system
+        # segments at the head of the context window (idempotent)
+        msgs = self._inject_durable_memories(msgs)
         after_tokens = self.estimate_tokens(msgs)
         logger.info(
             "compaction phase=4 drop before_msgs=%d after_msgs=%d before_tok=%d after_tok=%d",
