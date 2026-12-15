@@ -52,8 +52,15 @@ def test_subprocess_timeout_maps_to_124(tmp_path, monkeypatch):
 
 def test_duration_budget_exceeded_fails_even_on_exit_zero(tmp_path):
     session = _session(tmp_path)
-    result = session.run_cmd_gate("TESTING", "slow-ok", ["true"], timeout_sec=30, max_duration_ms=1)
+    result = session.run_cmd_gate(
+        "TESTING",
+        "slow-ok",
+        ["python3", "-c", "import time; time.sleep(0.05)"],
+        timeout_sec=30,
+        max_duration_ms=1,
+    )
     assert result.exit_code == 0, "command itself succeeded"
+    assert result.duration_ms > 1, "test precondition: command must exceed the 1ms budget"
     assert not result.duration_ok and not result.passed, "budget breach fails the gate"
     assert "duration budget exceeded" in (result.failure_summary or "")
 
