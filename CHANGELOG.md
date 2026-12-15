@@ -7,14 +7,20 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.54.0
-updated: 2026-12-14
+version: 0.55.0
+updated: 2026-12-15
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.55.0 (2026-12-15)
+
+### Added
+
+- Deck quality gates + deck-run telemetry client (#307, PR #308, intelligent-office spec): `fusion_harness/gates.py` — GATE_RESEARCH (`S_res = 0.35·R_cov + 0.30·R_cit + 0.20·R_ground + 0.15·R_quant`, verifiable-identity citations, dangling-ref penalty, targeted `gap_queries`), GATE_STATIC (`S_stat` with √N normalization, deep_research `W_MISSING_CITATION` upgrade, `blocking_slide_ids` + top-3 worst slides), GATE_VISUAL (per-page `0.45·s_tel + 0.55·s_vlm`, deck weakest-link `0.75·mean + 0.25·min`, deterministic-telemetry one-vote veto over VLM, per-slide patcher instructions), composite `harness_score = 0.5·static + 0.5·visual`; `GatePolicyConfig` per route_mode; outputs 1:1 with cowork HarnessGatePort. Telemetry (opt-in, failure-isolated, pure stdlib): `telemetry_schema.py` (whitelisted projection, irreversible job-id hash), `telemetry_signer.py` (HMAC-SHA256 v1, ±300s skew, constant-time verify), `telemetry_spool.py` (SQLite WAL bounded spool, backoff 30s→1h honoring Retry-After, poison discard), `telemetry_client.py` (`emit()` never raises, disabled until configured, flush re-signs fresh), `DeckRunTelemetryCollector` (first-pass flags, hwm rollback projection). Observation-backend contract for the ops repo in `docs/deck-telemetry-backend.md`.
 
 ## 0.54.0 (2026-12-14)
 
