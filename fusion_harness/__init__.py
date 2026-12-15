@@ -327,6 +327,36 @@ from fusion_harness.policies import (
     idempotency_key,
 )
 from fusion_harness.trace_emitter import TraceEmitter
+from fusion_harness.gates import (
+    AssertionRecord,
+    DeckHarnessGateResult,
+    GateInputError,
+    GatePolicyConfig,
+    deck_harness_gate,
+    research_gate,
+    static_gate,
+    visual_gate,
+)
+from fusion_harness.telemetry_schema import (
+    DeckRunTelemetry,
+    GateScoreSnapshot,
+    SanitizedRuntimeProfile,
+    TelemetrySchemaError,
+    sanitize_degradation_flags,
+    sanitize_diagnostic_counts,
+    sanitize_job_id,
+)
+from fusion_harness.telemetry_signer import (
+    SignatureError,
+    canonical_body,
+    sign_request,
+    verify_request,
+)
+from fusion_harness.telemetry_spool import TelemetrySpool
+from fusion_harness.telemetry_client import (
+    BenchTelemetryClient,
+    DeckRunTelemetryCollector,
+)
 from fusion_harness.routing_headers import (
     BudgetWarnReaction,
     RoutingContractError,
@@ -341,6 +371,28 @@ KERNEL_VERSION = "0.33.0"
 __all__ = [
     "KERNEL_VERSION",
     "TraceEmitter",
+    "AssertionRecord",
+    "BenchTelemetryClient",
+    "DeckHarnessGateResult",
+    "DeckRunTelemetry",
+    "DeckRunTelemetryCollector",
+    "GateInputError",
+    "GatePolicyConfig",
+    "GateScoreSnapshot",
+    "SanitizedRuntimeProfile",
+    "SignatureError",
+    "TelemetrySchemaError",
+    "TelemetrySpool",
+    "canonical_body",
+    "deck_harness_gate",
+    "research_gate",
+    "sanitize_degradation_flags",
+    "sanitize_diagnostic_counts",
+    "sanitize_job_id",
+    "sign_request",
+    "static_gate",
+    "verify_request",
+    "visual_gate",
     "BudgetWarnReaction",
     "RoutingContractError",
     "TierRoutingState",
