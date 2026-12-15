@@ -327,6 +327,11 @@ from fusion_harness.policies import (
     idempotency_key,
 )
 from fusion_harness.trace_emitter import TraceEmitter
+from fusion_harness.probe import (
+    GateResult,
+    HarnessSession,
+    ProbeError,
+)
 from fusion_harness.gates import (
     AssertionRecord,
     DeckHarnessGateResult,
@@ -371,6 +376,9 @@ KERNEL_VERSION = "0.33.0"
 __all__ = [
     "KERNEL_VERSION",
     "TraceEmitter",
+    "GateResult",
+    "HarnessSession",
+    "ProbeError",
     "AssertionRecord",
     "BenchTelemetryClient",
     "DeckHarnessGateResult",
