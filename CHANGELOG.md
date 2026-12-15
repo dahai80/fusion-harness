@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.55.0
+version: 0.56.0
 updated: 2026-12-15
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.56.0 (2026-12-15)
+
+### Added
+
+- Zero-dependency subprocess gate probe (#310, PR #311, core-research-1215): `fusion_harness/probe.py` — `HarnessSession` wraps command execution into `GateResult` records (order_id / stage / gate_name / passed / exit_code / duration_ms / metrics / failure_summary / recorded_at / timed_out / duration_ok); `run_cmd_gate()` subprocess with timeout (exit_code 124), duration budget enforcement (fails on breach even with exit 0), error-tail truncation (last N chars), append-only JSONL persistence to `~/.fusion/harness/{order_id}.jsonl`; `record_custom_gate()` for HTTP smoke / schema / red-line gates into the same ledger; `all_passed` property.
 
 ## 0.55.0 (2026-12-15)
 
