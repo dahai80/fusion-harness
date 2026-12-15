@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.56.0
+version: 0.57.0
 updated: 2026-12-15
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.57.0 (2026-12-15)
+
+### Added
+
+- FALSIFIED genealogy DAG (PR #312, BV-RSI item 11): lineage of failed mutations — deterministic SHA-256 node identity over component + parent fingerprint + hypothesis fingerprint; parent linkage by fingerprint lookup; root-to-node lineage query for the dashboard; append-only (cycles impossible by construction); jsonl persistence, reloadable.
 
 ## 0.56.0 (2026-12-15)
 
