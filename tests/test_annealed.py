@@ -3,6 +3,45 @@
 import pytest
 
 from fusion_harness.annealed import AnnealedProposer, edit_distance
+from fusion_harness.prompt_evolution import evolve_prompt
+
+
+def test_evolve_prompt_anneals_wrapper_each_round():
+    proposer = AnnealedProposer(
+        lambda incumbent, feedback, lessons: {"prompt": incumbent + "x" * 50},
+        max_edit_distance=100,
+        min_edit_distance=10,
+        total_rounds=2,
+    )
+    fixtures = [{"name": "f%d" % index} for index in range(6)]
+    out = evolve_prompt(
+        "abc",
+        fixtures,
+        proposer,
+        lambda prompt, fixture: float(len(prompt)),
+        annealed_proposer=proposer,
+        rounds=2,
+        trials=1,
+    )
+    assert [entry["annealed_budget"] for entry in out["rounds"]] == [100, 10]
+    assert out["rounds"][0]["delta"] == 50.0
+    assert out["final_prompt"] == "abc" + "x" * 50
+    assert "annealed_refusal" not in out["rounds"][0]
+    assert out["rounds"][1]["annealed_refusal"] is True
+    assert out["rounds"][1]["edit_distance"] == 50
+    assert out["rounds"][1]["budget"] == 10
+
+
+def test_evolve_prompt_without_annealing_unchanged():
+    out = evolve_prompt(
+        "abc",
+        [{"name": "f0"}],
+        lambda incumbent, feedback, lessons: {"prompt": incumbent + "x" * 50},
+        lambda prompt, fixture: float(len(prompt)),
+        rounds=1,
+        trials=1,
+    )
+    assert "annealed_budget" not in out["rounds"][0]
 
 
 def test_edit_distance_identical():
