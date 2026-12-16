@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.58.1
+version: 0.59.0
 updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,15 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.59.0 (2026-12-16)
+
+### Added
+
+- Architecture fitness CI (#326, PR #331): `ci/check_architecture_fitness.py` — hard-blocks cross-layer imports (fusion-site can't import harness gate logic or implement Editor layout; agent-studio can't call office MCP directly; cowork operators stateless; no reverse imports).
+- Cross-family judge calibration (#325, PR #331): `fusion_harness/judge_calibration.py` — pure-stdlib Spearman rho + dual-constraint (|mean bias| ≤ 0.30 AND OfflineJudge mean ≥ 3.8, catches systematic inflation rho alone is blind to); 20% coverage; report carries judge model ID + prompt SHA + seed SHA.
+- Citation fact-check (#327, PR #331): `fusion_harness/citation_check.py` — per-citation source verification via injected lookup (not-found/title/author/year mismatch block); fail-closed pool (cap 12); wired into `research_gate` as A_RES_CITATION_VERIFIED.
+- Golden E2E seed corpus migration (#329, PR #332): `golden/office_e2e/seeds.json` (20 seeds, SHA byte-identical from fusion-site) + `fusion_harness/golden_seeds.py` loader (content SHA locked for run reports).
 
 ## 0.58.1 (2026-12-16)
 
