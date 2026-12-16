@@ -4,6 +4,8 @@ Extracted from fusion-agent-studio N0 kernel (#357). Pure stdlib, no deps.
 Consumers: fusion-agent-studio (shim import), fusion-cowork, fusion-code.
 """
 
+from typing import Any
+
 from fusion_harness.artifact_scan import (
     ArtifactQuarantine,
     ScanReport,
@@ -400,8 +402,16 @@ from fusion_harness.routing_headers import (
 
 KERNEL_VERSION = "0.33.0"
 
+
+def load_contract(name: str) -> dict[str, Any]:
+    from fusion_harness.contracts import load_contract as load
+
+    return load(name)
+
+
 __all__ = [
     "KERNEL_VERSION",
+    "load_contract",
     "TraceEmitter",
     "GateResult",
     "HarnessSession",

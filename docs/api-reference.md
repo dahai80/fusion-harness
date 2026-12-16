@@ -106,6 +106,12 @@ source_of_truth:
 | `SessionEvent` / `SessionState` | 事件与状态载体 |
 | `LogSchemaError` | schema 违例显式抛出（不静默降级） |
 
+## Canonical contracts (contracts.py)
+
+`load_contract(name)` loads a canonical JSON schema as a `dict` from `fusion-contracts` package resources. Names are allowlisted by `manifest.json`; unknown names raise `ValueError`. Missing packages, unreadable resources, and malformed JSON are logged and raised to the caller.
+
+Install with `pip install "fusion-harness[contracts]"`. The import of `fusion_contracts` and Pydantic occurs only inside `load_contract`; importing `fusion_harness` or `fusion_harness.contracts` needs neither package.
+
 ## 版本
 
 `KERNEL_VERSION`（当前 `0.3.0`）随 `__all__` 导出，消费方据此做兼容判断。
