@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.60.0
+version: 0.60.1
 updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.60.1 (2026-12-16)
+
+### Fixed
+
+- Injection-regex search bounds (PR #343): word boundaries and non-greedy credential-gap matching keep adversarial artifact scans within the 5-second budget while preserving detection semantics. Complements the literal prefilter in 0.60.0.
 
 ## 0.60.0 (2026-12-16)
 
