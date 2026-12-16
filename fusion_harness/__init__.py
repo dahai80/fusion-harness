@@ -338,6 +338,13 @@ from fusion_harness.post_llm_push import (
     PostLlmPushError,
     build_post_llm_event,
 )
+from fusion_harness.gate_rpc import (
+    GateRpcError,
+    HarnessPolicy,
+    PolicyError,
+    evaluate_gate_rpc,
+    load_yaml_policy,
+)
 from fusion_harness.gates import (
     AssertionRecord,
     DeckHarnessGateResult,
@@ -389,6 +396,11 @@ __all__ = [
     "PostLlmEvent",
     "PostLlmPushError",
     "build_post_llm_event",
+    "GateRpcError",
+    "HarnessPolicy",
+    "PolicyError",
+    "evaluate_gate_rpc",
+    "load_yaml_policy",
     "AssertionRecord",
     "BenchTelemetryClient",
     "DeckHarnessGateResult",
