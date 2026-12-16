@@ -332,6 +332,12 @@ from fusion_harness.probe import (
     HarnessSession,
     ProbeError,
 )
+from fusion_harness.post_llm_push import (
+    PostLlmDispatcher,
+    PostLlmEvent,
+    PostLlmPushError,
+    build_post_llm_event,
+)
 from fusion_harness.gates import (
     AssertionRecord,
     DeckHarnessGateResult,
@@ -379,6 +385,10 @@ __all__ = [
     "GateResult",
     "HarnessSession",
     "ProbeError",
+    "PostLlmDispatcher",
+    "PostLlmEvent",
+    "PostLlmPushError",
+    "build_post_llm_event",
     "AssertionRecord",
     "BenchTelemetryClient",
     "DeckHarnessGateResult",
