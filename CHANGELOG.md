@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.58.0
+version: 0.58.1
 updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.58.1 (2026-12-16)
+
+### Fixed
+
+- GATE_STATIC threshold audit (#321, PR #323): code had `A_STAT_SCORE_FLOOR = 0.75`; fusion-site v1.0 doc + diagram 8-1 specify **0.85** — code aligned to the authoritative doc. New `fusion_harness/thresholds.py` is the single source of truth for every gate floor/cap (research 0.75 / static 0.85 / visual 0.80, citations ≥ 5, VLM mean 4.0 / page 3.5); `gates.py` imports from it, `GatePolicyConfig` reads these as defaults.
 
 ## 0.58.0 (2026-12-16)
 
