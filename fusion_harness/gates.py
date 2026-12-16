@@ -16,19 +16,22 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from fusion_harness.thresholds import (
+    A_RES_FACET_COVERAGE,
+    A_RES_MIN_CITATIONS,
+    A_RES_SCORE_FLOOR,
+    A_STAT_CONSECUTIVE_CAP,
+    A_STAT_SCORE_FLOOR,
+    A_VIS_SCORE_FLOOR,
+    A_VIS_VLM_MEAN,
+    A_VIS_VLM_PAGE,
+)
+
 logger = logging.getLogger(__name__)
 
 ROUTE_MODES = ("deep_research", "direct_authoring")
 
-A_RES_MIN_CITATIONS = 5
 A_RES_NO_DANGLING_REF = "A_RES_NO_DANGLING_REF"
-A_RES_FACET_COVERAGE = 0.80
-A_RES_SCORE_FLOOR = 0.75
-A_STAT_CONSECUTIVE_CAP = 2
-A_STAT_SCORE_FLOOR = 0.75
-A_VIS_VLM_MEAN = 4.0
-A_VIS_VLM_PAGE = 3.5
-A_VIS_SCORE_FLOOR = 0.80
 
 ERROR_WEIGHTS = {
     "E_SCHEMA_INVALID": 0.40,
