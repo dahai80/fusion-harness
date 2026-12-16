@@ -851,6 +851,7 @@ class LLMFunnel:
         budget_ref=None,
         post_llm_dispatcher=None,
         provider: str = "mlx",
+        policy=None,
     ):
         self.hooks = hooks
         self.lifecycle = lifecycle_bus or LifecycleBus()
@@ -860,6 +861,7 @@ class LLMFunnel:
         self.post_llm_dispatcher = post_llm_dispatcher
         self.provider = provider
         self._llm_started = {}
+        self.policy = policy
         self.calls = 0
         self.cache = CacheTelemetry()
         # Issue #91: failure-mode counts — parse errors and truncations are
@@ -948,6 +950,19 @@ class LLMFunnel:
         # never silent truncation.
         budget = self.budget_ref
         graph_id = getattr(ctx, "graph_id", "") or ""
+        # Issue #318: externalized pre_llm policy (YAML) — when loaded, the
+        # policy verdict gates admission BEFORE the legacy budget cap.
+        policy = getattr(self, "policy", None)
+        if policy is not None:
+            cache_hit = self.cache.run_snapshot()["hit_rate"]
+            cache_miss_ratio = 1.0 - float(cache_hit or 0.0)
+            spent = int(budget.spent()) if budget is not None and hasattr(budget, "spent") else 0
+            verdict = policy.pre_llm_verdict(spent, spent, cache_miss_ratio)
+            if verdict == "block":
+                logger.warning("pre_llm policy blocked node=%s verdict=%s", node_label, verdict)
+                return False, "pre_llm policy blocked", messages
+            if verdict == "warn":
+                logger.info("pre_llm policy warn node=%s", node_label)
         if budget is not None and _budget_exceeded(budget, graph_id):
             logger.warning(
                 "llm funnel budget exceeded node=%s spent=%s",
