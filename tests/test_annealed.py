@@ -91,6 +91,9 @@ def test_proposer_none_candidate():
 
 def test_budget_single_round():
     p = AnnealedProposer(
-        lambda incumbent, feedback, lessons: {"prompt": incumbent}, max_edit_distance=1000, min_edit_distance=100, total_rounds=1
+        lambda incumbent, feedback, lessons: {"prompt": incumbent},
+        max_edit_distance=1000,
+        min_edit_distance=100,
+        total_rounds=1,
     )
     assert p.budget_for_round(0) == 100
