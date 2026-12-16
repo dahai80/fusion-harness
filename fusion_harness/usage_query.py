@@ -11,6 +11,7 @@ stdlib sqlite3 pattern as the telemetry spool).
 
 import logging
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,9 +34,11 @@ CREATE TABLE IF NOT EXISTS usage_rows (
     session_id TEXT NOT NULL DEFAULT "",
     tenant_id TEXT NOT NULL DEFAULT "",
     raw_tokens INTEGER NOT NULL DEFAULT 0,
-    cached_tokens INTEGER NOT NULL DEFAULT 0
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    request_id TEXT NOT NULL DEFAULT ""
 )
 """
+_REQUEST_ID_INDEX = "CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_request_id ON usage_rows(request_id) WHERE request_id != ''"
 
 
 class UsageQueryError(Exception):
@@ -64,57 +67,73 @@ class UsageLedger:
     def __init__(self, path: str = "") -> None:
         self.path = path
         self._memory: List[UsageRow] = []
+        self._seen: set = set()
+        self._lock = threading.Lock()
         self.conn: Optional[sqlite3.Connection] = None
         if path:
             Path(path).expanduser().parent.mkdir(parents=True, exist_ok=True)
-            self.conn = sqlite3.connect(str(Path(path).expanduser()))
+            self.conn = sqlite3.connect(str(Path(path).expanduser()), check_same_thread=False)
             self.conn.execute(_SCHEMA)
+            self.conn.execute(_REQUEST_ID_INDEX)
             self.conn.commit()
+            cur = self.conn.execute("SELECT request_id FROM usage_rows WHERE request_id != ''")
+            for (rid,) in cur.fetchall():
+                self._seen.add(rid)
 
-    def record_post_llm(self, event: Any, cost_usd: float = 0.0, tenant_id: str = "") -> None:
-        """Ingest one post_llm event (#317) into the ledger."""
+    def record_post_llm(self, event: Any, cost_usd: float = 0.0, tenant_id: str = "") -> bool:
         payload = event.to_payload() if hasattr(event, "to_payload") else dict(event)
         trace = payload.get("trace_context", {}) or {}
-        row = UsageRow(
-            timestamp=time.time(),
-            model=payload.get("model", ""),
-            tokens_in=int(payload.get("metered_tokens", 0)) - int(payload.get("cached_tokens", 0)),
-            tokens_out=0,
-            cost_usd=cost_usd,
-            source=payload.get("provider", ""),
-            trace_id=trace.get("dispatch_id", "") or str(payload.get("request_id", "")),
-            session_id=trace.get("work_item_id", ""),
-            tenant_id=tenant_id,
-            raw_tokens=int(payload.get("raw_tokens", 0)),
-            cached_tokens=int(payload.get("cached_tokens", 0)),
-        )
-        self._memory.append(row)
-        if self.conn is not None:
-            with self.conn:
-                self.conn.execute(
-                    "INSERT INTO usage_rows (timestamp, model, tokens_in, tokens_out, cost_usd, source, trace_id, session_id, tenant_id, raw_tokens, cached_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        row.timestamp,
-                        row.model,
-                        row.tokens_in,
-                        row.tokens_out,
-                        row.cost_usd,
-                        row.source,
-                        row.trace_id,
-                        row.session_id,
-                        row.tenant_id,
-                        row.raw_tokens,
-                        row.cached_tokens,
-                    ),
-                )
+        request_id = str(payload.get("request_id", "") or payload.get("event_id", ""))
+        with self._lock:
+            if request_id and request_id in self._seen:
+                logger.info("duplicate request_id %s skipped", request_id)
+                return False
+            row = UsageRow(
+                timestamp=time.time(),
+                model=payload.get("model", ""),
+                tokens_in=int(payload.get("metered_tokens", 0))
+                - int(payload.get("cached_tokens", 0)),
+                tokens_out=0,
+                cost_usd=cost_usd,
+                source=payload.get("provider", ""),
+                trace_id=trace.get("dispatch_id", "") or request_id,
+                session_id=trace.get("work_item_id", ""),
+                tenant_id=tenant_id,
+                raw_tokens=int(payload.get("raw_tokens", 0)),
+                cached_tokens=int(payload.get("cached_tokens", 0)),
+            )
+            self._memory.append(row)
+            if request_id:
+                self._seen.add(request_id)
+            if self.conn is not None:
+                with self.conn:
+                    self.conn.execute(
+                        "INSERT INTO usage_rows (timestamp, model, tokens_in, tokens_out, cost_usd, source, trace_id, session_id, tenant_id, raw_tokens, cached_tokens, request_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            row.timestamp,
+                            row.model,
+                            row.tokens_in,
+                            row.tokens_out,
+                            row.cost_usd,
+                            row.source,
+                            row.trace_id,
+                            row.session_id,
+                            row.tenant_id,
+                            row.raw_tokens,
+                            row.cached_tokens,
+                            request_id,
+                        ),
+                    )
+        return True
 
     def _rows(self) -> List[UsageRow]:
         if self.conn is None:
             return list(self._memory)
-        cur = self.conn.execute(
-            "SELECT timestamp, model, tokens_in, tokens_out, cost_usd, source, trace_id, session_id, tenant_id, raw_tokens, cached_tokens FROM usage_rows ORDER BY timestamp"
-        )
-        return [UsageRow(*r) for r in cur.fetchall()]
+        with self._lock:
+            cur = self.conn.execute(
+                "SELECT timestamp, model, tokens_in, tokens_out, cost_usd, source, trace_id, session_id, tenant_id, raw_tokens, cached_tokens FROM usage_rows ORDER BY timestamp"
+            )
+            return [UsageRow(*r) for r in cur.fetchall()]
 
     def query(
         self,
