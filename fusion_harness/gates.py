@@ -129,6 +129,8 @@ def research_gate(
     inline_refs: List[str],
     quant_metrics: int,
     config: Optional[GatePolicyConfig] = None,
+    citation_lookup: Optional[Any] = None,
+    citation_records: Optional[List[Any]] = None,
 ) -> ResearchGateResult:
     """GATE_RESEARCH: S_res = 0.35·R_cov + 0.30·R_cit + 0.20·R_ground + 0.15·R_quant.
 
@@ -183,6 +185,20 @@ def research_gate(
     )
     for i in range(facets_satisfied, facets_required):
         gap_queries.append("missing analytical facet %d of %d required" % (i + 1, facets_required))
+    # Issue #327: citation fact-check — when a lookup is wired, every pool
+    # entry must verify against the source API; fail-closed.
+    if citation_lookup is not None and citation_records is not None:
+        from fusion_harness.citation_check import verify_citation_pool
+
+        report = verify_citation_pool(citation_records, citation_lookup)
+        _assert(
+            assertions,
+            "A_RES_CITATION_VERIFIED",
+            report.passed,
+            report.pass_rate,
+            "all citations verified against source API",
+            "unverified: %s" % [r.ref_id for r in report.results if not r.verified],
+        )
     passed = all(a.passed for a in assertions)
     if not passed:
         logger.info(
