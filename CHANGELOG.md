@@ -7,14 +7,21 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.57.0
-updated: 2026-12-15
+version: 0.58.0
+updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.58.0 (2026-12-16)
+
+### Added
+
+- post_llm event push for downstream cost/telemetry consumers (#317, PR #319, fusion-console P0-3): `fusion_harness/post_llm_push.py` — `PostLlmEvent` (request_id/provider/model/metered/raw/cached tokens, generation_duration_ms, abort, error, trace_context) + `PostLlmDispatcher` (UDS JSON-RPC notification, subscriber TTL cleanup, dispatch never raises, spooled via #307 TelemetrySpool, ordered FIFO replay); `LLMFunnel(post_llm_dispatcher=…, provider=…)` wired. Cost rows single-source-of-truth.
+- gates.evaluate RPC + externalized pre_llm/tool_admit YAML policy (#318, PR #320, fusion-console P0-5/P1-2): `fusion_harness/gate_rpc.py` — `evaluate_gate_rpc({gate, payload})` returns {verdict: pass|warn|block, reasons, score} via the same #307 gate functions; `HarnessPolicy` loads `~/.fusion-harness/policy.yaml` (stdlib-only mini-parser, missing fields default, invalid raises with line numbers); `LLMFunnel(policy=…)` applies pre_llm verdict before the legacy budget cap; reload picks up new thresholds immediately.
 
 ## 0.57.0 (2026-12-15)
 
