@@ -23,7 +23,7 @@ def test_edit_distance_delete():
 
 def test_budget_linear_decay():
     p = AnnealedProposer(
-        lambda i, f, l: {"prompt": i},
+        lambda incumbent, feedback, lessons: {"prompt": incumbent},
         max_edit_distance=1000,
         min_edit_distance=100,
         total_rounds=10,
@@ -35,7 +35,7 @@ def test_budget_linear_decay():
 
 def test_proposer_within_budget():
     p = AnnealedProposer(
-        lambda i, f, l: {"prompt": i + "x"},
+        lambda incumbent, feedback, lessons: {"prompt": incumbent + "x"},
         max_edit_distance=10,
         min_edit_distance=1,
         total_rounds=5,
@@ -48,7 +48,7 @@ def test_proposer_within_budget():
 
 def test_proposer_over_budget_refused():
     p = AnnealedProposer(
-        lambda i, f, l: {"prompt": i + "x" * 100},
+        lambda incumbent, feedback, lessons: {"prompt": incumbent + "x" * 100},
         max_edit_distance=10,
         min_edit_distance=1,
         total_rounds=5,
@@ -63,7 +63,7 @@ def test_proposer_over_budget_refused():
 
 def test_proposer_anneals_over_rounds():
     p = AnnealedProposer(
-        lambda i, f, l: {"prompt": i + "x" * 50},
+        lambda incumbent, feedback, lessons: {"prompt": incumbent + "x" * 50},
         max_edit_distance=100,
         min_edit_distance=10,
         total_rounds=5,
@@ -79,7 +79,7 @@ def test_proposer_anneals_over_rounds():
 
 def test_proposer_none_candidate():
     p = AnnealedProposer(
-        lambda i, f, l: {"prompt": None},
+        lambda incumbent, feedback, lessons: {"prompt": None},
         max_edit_distance=10,
         min_edit_distance=1,
         total_rounds=5,
@@ -91,6 +91,6 @@ def test_proposer_none_candidate():
 
 def test_budget_single_round():
     p = AnnealedProposer(
-        lambda i, f, l: {"prompt": i}, max_edit_distance=1000, min_edit_distance=100, total_rounds=1
+        lambda incumbent, feedback, lessons: {"prompt": incumbent}, max_edit_distance=1000, min_edit_distance=100, total_rounds=1
     )
     assert p.budget_for_round(0) == 100
