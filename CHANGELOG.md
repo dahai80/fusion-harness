@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.59.0
+version: 0.60.0
 updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,20 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.60.0 (2026-12-16)
+
+### Added
+
+- UDS ingestion server for fusion-gateway#863 (#338, PR #341): `fusion_harness/uds_ingest.py` — `UdsIngestServer` provides the versioned external ingestion contract. Newline-delimited JSON-RPC 2.0 over Unix domain sockets, daemon thread-per-connection, bounded in-memory buffer with size-triggered + interval-triggered batch flush into `UsageLedger`. `hello` handshake returns `protocol: fusion-telemetry`, `version: 1.0`, `capabilities: [post_llm, pre_llm, telemetry.subscribe, batch_write]`. `post_llm` returns at-least-once ack `{ok, event_id, deduped}`; in-process `_seen` suppresses duplicates within process, durable UNIQUE partial index on `usage_rows.request_id` provides cross-restart idempotency (ledger preloads seen IDs on open). `pre_llm` routes to the real #318 `HarnessPolicy.pre_llm_verdict` when a policy is wired. `UsageLedger` gains `check_same_thread=False` + `threading.Lock` so the flusher daemon thread can write to the SQLite connection opened by main; `record_post_llm()` returns `True` on insert, `False` on durable duplicate.
+- tool_admit L0/L1/L2 permission fence (#334, PR #339): `fusion_harness/tool_admit.py` — three-layer classification (L0 read-only allow, L1 workspace-write allow + audit, L2 dangerous returns `pending_approval`). Explicit deny-list patterns override layer classification. CAS-locked HITL approval decisions with timeout auto-deny and audit queries.
+- usage.query read-only RPC (#335, PR #339): `fusion_harness/usage_query.py` — `UsageLedger` is the single authoritative usage ledger. `record_post_llm()` ingests #317 event dictionaries; `query()` supports session/trace/user/time filters, tenant scoping, and hour/day aggregation. In-memory or SQLite storage.
+- Annealed edit budget wiring (#336, #340): P5 linear-decay mutation cap wired into `evolve_prompt` so the per-round edit budget anneals across rounds instead of remaining a fixed ceiling.
+- Optional canonical contract loading (#337): `fusion_harness/contracts.py` — opt-in canonical contract load path so hosts embedding the harness can pin the exact contract version they implement.
+
+### Fixed
+
+- `artifact_scan` adversarial-input performance (pre-existing failure on master, `tests/test_regex_hardening.py::test_all_scan_rules_bounded_on_adversarial_subjects` exceeded the 5s bound at ~7.5s): cheap substring prefilter per rule short-circuits regex search when none of a rule's required literal tokens appear in the lowered text. Full 14-subject adversarial sweep now completes in ~0.6s (~12× faster). Pattern semantics unchanged — the prefilter only skips when the rule's literal anchor is provably absent.
 
 ## 0.59.0 (2026-12-16)
 
