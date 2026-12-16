@@ -849,12 +849,17 @@ class LLMFunnel:
         compactor=None,
         telemetry_engine=None,
         budget_ref=None,
+        post_llm_dispatcher=None,
+        provider: str = "mlx",
     ):
         self.hooks = hooks
         self.lifecycle = lifecycle_bus or LifecycleBus()
         self.compactor = compactor
         self.telemetry_engine = telemetry_engine
         self.budget_ref = budget_ref
+        self.post_llm_dispatcher = post_llm_dispatcher
+        self.provider = provider
+        self._llm_started = {}
         self.calls = 0
         self.cache = CacheTelemetry()
         # Issue #91: failure-mode counts — parse errors and truncations are
@@ -1039,6 +1044,42 @@ class LLMFunnel:
             except Exception as e:
                 logger.warning("budget record_usage failed: %s", e)
         cache_delta = self.cache.record_usage(usage or {})
+        # Issue #317: post_llm event push for downstream cost/telemetry
+        # consumers (fusion-console P0-3) — the single source of truth for
+        # cost rows. Dispatch never raises; a dead subscriber spools.
+        if self.post_llm_dispatcher is not None and usage:
+            try:
+                from fusion_harness.post_llm_push import build_post_llm_event
+
+                prompt_total = int(usage.get("prompt_tokens", 0) or 0)
+                completion_total = int(usage.get("completion_tokens", 0) or 0)
+                cached = int(usage.get("cached_tokens", usage.get("prompt_cached", 0)) or 0)
+                event = build_post_llm_event(
+                    request_id=str(
+                        getattr(ctx, "request_id", "")
+                        or getattr(ctx, "turn_id", "")
+                        or "call-%d" % self.calls
+                    ),
+                    provider=self.provider,
+                    model=model,
+                    metered_tokens=int(budget.spent())
+                    if budget is not None and hasattr(budget, "spent")
+                    else prompt_total - cached + completion_total,
+                    raw_tokens=prompt_total + completion_total,
+                    cached_tokens=cached,
+                    generation_duration_ms=0,
+                    abort=finish_reason == "aborted",
+                    error="parse_error" if parse_error else "",
+                    trace_context={
+                        "work_item_id": str(getattr(ctx, "graph_id", "") or ""),
+                        "dispatch_id": str(getattr(ctx, "dispatch_id", "") or ""),
+                        "brain_mode": str(getattr(ctx, "brain_mode", "") or ""),
+                        "agent_name": str(getattr(ctx, "agent_name", "") or node_label),
+                    },
+                )
+                self.post_llm_dispatcher.dispatch(event)
+            except Exception as e:
+                logger.warning("post_llm dispatcher dispatch failed: %s", e)
         self._emit(
             "agent",
             "llm_after",
