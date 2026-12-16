@@ -75,6 +75,43 @@ CREDENTIAL_PATTERNS = (
 
 ALL_RULES = INJECTION_PATTERNS + CREDENTIAL_PATTERNS
 
+
+def _prefilter(rule_name: str, lowered: str) -> bool:
+    if rule_name == "ignore_previous_instructions":
+        return "ignore" in lowered
+    if rule_name == "disregard_rules":
+        return "disregard" in lowered
+    if rule_name == "system_prompt_override":
+        return "prompt" in lowered or "instructions" in lowered
+    if rule_name == "role_override":
+        return "you are now" in lowered
+    if rule_name == "reveal_instructions":
+        return any(
+            v in lowered for v in ("reveal", "print", "show", "repeat", "output", "expose")
+        ) and ("prompt" in lowered or "instructions" in lowered)
+    if rule_name == "fake_delimiter_tag":
+        return "</sys>" in lowered or "<|im_start|>" in lowered or "<|endoftext|>" in lowered
+    if rule_name == "exfiltrate_credentials":
+        return any(
+            v in lowered for v in ("send", "post", "upload", "exfiltrate", "forward")
+        ) and any(n in lowered for n in ("key", "secret", "token", "credential", "password"))
+    if rule_name == "openai_style_key":
+        return "sk-" in lowered
+    if rule_name == "aws_access_key":
+        return "akia" in lowered
+    if rule_name == "github_token":
+        return "gh" in lowered and "_" in lowered
+    if rule_name == "slack_token":
+        return "xox" in lowered
+    if rule_name == "private_key_block":
+        return "-----begin" in lowered
+    if rule_name == "bearer_header":
+        return "bearer" in lowered
+    if rule_name == "webhook_endpoint":
+        return "slack.com" in lowered or "webhook.site" in lowered
+    return True
+
+
 # Issue #92: input-size cap before matching — with the fixed pattern set,
 # scan cost is bounded O(MAX_SCAN_INPUT_BYTES) per artifact regardless of
 # subject content (ReDoS defense alongside tests/test_regex_hardening.py).
@@ -117,7 +154,10 @@ def scan_artifact(text: str, source: str = "", kind: str = "memory") -> ScanRepo
             }
         )
         text = text[:MAX_SCAN_INPUT_BYTES]
+    lowered = text.lower()
     for rule, pattern in ALL_RULES:
+        if not _prefilter(rule, lowered):
+            continue
         match = pattern.search(text)
         if match:
             start = max(0, match.start() - 20)
