@@ -4,6 +4,7 @@ Extracted from fusion-agent-studio N0 kernel (#357). Pure stdlib, no deps.
 Consumers: fusion-agent-studio (shim import), fusion-cowork, fusion-code.
 """
 
+from fusion_harness.contracts import load_contract
 from fusion_harness.artifact_scan import (
     ArtifactQuarantine,
     ScanReport,
@@ -402,6 +403,7 @@ KERNEL_VERSION = "0.33.0"
 
 __all__ = [
     "KERNEL_VERSION",
+    "load_contract",
     "TraceEmitter",
     "GateResult",
     "HarnessSession",
