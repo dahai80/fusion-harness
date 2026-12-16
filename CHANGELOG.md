@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.60.0
+version: 0.60.1
 updated: 2026-12-16
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.60.1 (2026-12-16)
+
+### Fixed
+
+- Injection-pattern regex bounding (PR #343): `system_prompt_override` / `reveal_instructions` anchored with `\b` word boundaries; `exfiltrate_credentials` gap quantifier made non-greedy (`{0,60}?`) with a trailing `\b` — removes greedy credential-gap backtracking so adversarial scans stay inside the 5s budget while match semantics are preserved (semantic-variant regression test added). Composes with the v0.60.0 substring prefilter (11 regex-hardening cases pass together).
 
 ## 0.60.0 (2026-12-16)
 
