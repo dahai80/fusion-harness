@@ -1,0 +1,251 @@
+"""tool_admit RPC — L0-L2 tool permission fence (issue #334).
+
+fusion-console v1.6 §5.3: console launches a claude subprocess with a
+managed PreToolUse Hook pointing at harness; the hook calls tool_admit
+per invocation and harness returns allow/deny/pending_approval.
+
+Fence layers:
+- L0 read-only (file read, search, list): always allow.
+- L1 write within workspace: allow with audit log.
+- L2 dangerous: pending_approval — block until a human approves via the
+  console UI (HITL §6.4), CAS-locked decision, timeout auto-denies.
+- Deny list: explicit patterns (--dangerously-skip-permissions etc.)
+  always deny regardless of layer.
+
+Audit: every call is recorded with trace_id; queryable via usage.query
+(#335). Pure stdlib, deterministic.
+"""
+
+import fnmatch
+import logging
+import time
+import uuid
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+L0_READ_ONLY_TOOLS = (
+    "read_file",
+    "read_artifact",
+    "kb_search",
+    "grep",
+    "glob",
+    "list_dir",
+    "search",
+    "ls",
+)
+L2_DANGEROUS_TOOLS = (
+    "run_agent",
+    "outbound_send",
+    "shell_exec",
+    "bash",
+    "delete_file",
+    "rm",
+    "drop_table",
+    "cloud_escalation",
+)
+DENY_PATTERNS = (
+    "--dangerously-skip-permissions",
+    "rm -rf /",
+    "sudo ",
+    ":(){:|:&};:",
+)
+
+VERDICT_ALLOW = "allow"
+VERDICT_DENY = "deny"
+VERDICT_PENDING = "pending_approval"
+
+DEFAULT_APPROVAL_TIMEOUT_SEC = 300.0
+
+
+class ToolAdmitError(Exception):
+    pass
+
+
+@dataclass
+class ApprovalRequest:
+    approval_id: str
+    tool_name: str
+    tool_input: Dict[str, Any]
+    agent_id: str
+    session_id: str
+    trace_id: str
+    created_at: float
+    status: str = "pending"
+    version: int = 0
+    decided_at: float = 0.0
+    decided_by: str = ""
+
+
+@dataclass
+class ToolAdmitVerdict:
+    verdict: str
+    reason: str = ""
+    pending_approval_id: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        out = {"verdict": self.verdict}
+        if self.pending_approval_id:
+            out["pending_approval_id"] = self.pending_approval_id
+        if self.reason:
+            out["reason"] = self.reason
+        return out
+
+
+@dataclass
+class AuditEntry:
+    tool_name: str
+    verdict: str
+    agent_id: str
+    session_id: str
+    trace_id: str
+    timestamp: float
+    reason: str = ""
+
+
+def classify_layer(tool_name: str) -> str:
+    if tool_name in L0_READ_ONLY_TOOLS:
+        return "L0"
+    if tool_name in L2_DANGEROUS_TOOLS:
+        return "L2"
+    return "L1"
+
+
+def _deny_listed(tool_name: str, tool_input: Dict[str, Any]) -> str:
+    haystack = tool_name + " " + " ".join(str(v) for v in tool_input.values())
+    for pattern in DENY_PATTERNS:
+        if fnmatch.fnmatch(haystack, "*" + pattern + "*") or pattern in haystack:
+            return pattern
+    return ""
+
+
+class ToolAdmitFence:
+    """Deterministic tool_admit RPC handler + HITL approval store."""
+
+    def __init__(self, approval_timeout_sec: float = DEFAULT_APPROVAL_TIMEOUT_SEC) -> None:
+        self.approval_timeout_sec = approval_timeout_sec
+        self._approvals: Dict[str, ApprovalRequest] = {}
+        self.audit_log: List[AuditEntry] = []
+
+    def _audit(
+        self,
+        tool_name: str,
+        verdict: str,
+        agent_id: str,
+        session_id: str,
+        trace_id: str,
+        reason: str = "",
+    ) -> None:
+        self.audit_log.append(
+            AuditEntry(tool_name, verdict, agent_id, session_id, trace_id, time.time(), reason)
+        )
+
+    def tool_admit(
+        self,
+        tool_name: str,
+        tool_input: Optional[Dict[str, Any]] = None,
+        agent_id: str = "",
+        session_id: str = "",
+        trace_id: str = "",
+    ) -> ToolAdmitVerdict:
+        if not tool_name:
+            raise ToolAdmitError("tool_name is required")
+        tool_input = tool_input or {}
+        denied = _deny_listed(tool_name, tool_input)
+        if denied:
+            self._audit(
+                tool_name, VERDICT_DENY, agent_id, session_id, trace_id, "deny list: %s" % denied
+            )
+            logger.warning("tool_admit deny %s (deny list: %s)", tool_name, denied)
+            return ToolAdmitVerdict(VERDICT_DENY, "explicit deny pattern: %s" % denied)
+        layer = classify_layer(tool_name)
+        if layer == "L0":
+            self._audit(tool_name, VERDICT_ALLOW, agent_id, session_id, trace_id, "L0 read-only")
+            return ToolAdmitVerdict(VERDICT_ALLOW, "L0 read-only")
+        if layer == "L1":
+            self._audit(
+                tool_name,
+                VERDICT_ALLOW,
+                agent_id,
+                session_id,
+                trace_id,
+                "L1 workspace write (audited)",
+            )
+            return ToolAdmitVerdict(VERDICT_ALLOW, "L1 write within workspace (audited)")
+        approval = self.create_approval(tool_name, tool_input, agent_id, session_id, trace_id)
+        self._audit(tool_name, VERDICT_PENDING, agent_id, session_id, trace_id, "L2 dangerous")
+        return ToolAdmitVerdict(
+            VERDICT_PENDING, "L2 dangerous — awaiting human approval", approval.approval_id
+        )
+
+    def create_approval(
+        self,
+        tool_name: str,
+        tool_input: Dict[str, Any],
+        agent_id: str,
+        session_id: str,
+        trace_id: str,
+    ) -> ApprovalRequest:
+        req = ApprovalRequest(
+            approval_id=uuid.uuid4().hex[:16],
+            tool_name=tool_name,
+            tool_input=tool_input,
+            agent_id=agent_id,
+            session_id=session_id,
+            trace_id=trace_id,
+            created_at=time.time(),
+        )
+        self._approvals[req.approval_id] = req
+        return req
+
+    def get_approval(self, approval_id: str) -> Optional[ApprovalRequest]:
+        req = self._approvals.get(approval_id)
+        if req is None:
+            return None
+        if req.status == "pending" and (time.time() - req.created_at) > self.approval_timeout_sec:
+            req.status = "denied"
+            req.decided_by = "timeout"
+            req.decided_at = time.time()
+            logger.info("approval %s auto-denied after timeout", approval_id)
+        return req
+
+    def resolve_approval(
+        self,
+        approval_id: str,
+        approve: bool,
+        expected_version: int,
+        decided_by: str = "console-ui",
+    ) -> ApprovalRequest:
+        """CAS-locked decision: expected_version must match, else the
+        resolution is refused (a second decider can't overwrite)."""
+        req = self._approvals.get(approval_id)
+        if req is None:
+            raise ToolAdmitError("unknown approval_id %r" % approval_id)
+        if req.version != expected_version:
+            raise ToolAdmitError(
+                "CAS conflict: expected_version %d != current %d" % (expected_version, req.version)
+            )
+        if req.status != "pending":
+            raise ToolAdmitError("approval %s already resolved: %s" % (approval_id, req.status))
+        req.status = "approved" if approve else "denied"
+        req.version += 1
+        req.decided_at = time.time()
+        req.decided_by = decided_by
+        self._audit(
+            req.tool_name,
+            VERDICT_ALLOW if approve else VERDICT_DENY,
+            req.agent_id,
+            req.session_id,
+            req.trace_id,
+            "HITL decision by %s" % decided_by,
+        )
+        return req
+
+    def query_audit(self, trace_id: str = "", session_id: str = "") -> List[AuditEntry]:
+        out = self.audit_log
+        if trace_id:
+            out = [e for e in out if e.trace_id == trace_id]
+        if session_id:
+            out = [e for e in out if e.session_id == session_id]
+        return out
