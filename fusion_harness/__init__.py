@@ -345,6 +345,20 @@ from fusion_harness.gate_rpc import (
     evaluate_gate_rpc,
     load_yaml_policy,
 )
+from fusion_harness.judge_calibration import (
+    CalibrationError,
+    CalibrationReport,
+    calibrate,
+    spearman_rho,
+)
+from fusion_harness.citation_check import (
+    CitationCheckError,
+    CitationRecord,
+    PoolVerificationReport,
+    VerificationResult,
+    verify_citation,
+    verify_citation_pool,
+)
 from fusion_harness.gates import (
     AssertionRecord,
     DeckHarnessGateResult,
@@ -401,6 +415,16 @@ __all__ = [
     "PolicyError",
     "evaluate_gate_rpc",
     "load_yaml_policy",
+    "CalibrationError",
+    "CalibrationReport",
+    "calibrate",
+    "spearman_rho",
+    "CitationCheckError",
+    "CitationRecord",
+    "PoolVerificationReport",
+    "VerificationResult",
+    "verify_citation",
+    "verify_citation_pool",
     "AssertionRecord",
     "BenchTelemetryClient",
     "DeckHarnessGateResult",
