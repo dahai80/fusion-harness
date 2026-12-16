@@ -1,0 +1,186 @@
+{
+  "version": "0.1.0",
+  "description": "20 deterministic seed tasks for the office research-to-artifact pipeline. Phase 8 replays each seed through /api/office/dispatch and records a golden artifact + Jaeger trace.",
+  "seeds": [
+    {
+      "id": "seed-01-rsi-zh",
+      "locale": "zh",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "timeline", "comparison_matrix", "kpi_grid", "card_grid"],
+      "prompt": "帮我输出一份 pptx 格式的 RSI（重复性劳损）洞察报告，包括优秀论文和优秀实践，越详细越好"
+    },
+    {
+      "id": "seed-02-ai-agents-en",
+      "locale": "en",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "architecture_flow", "comparison_matrix", "timeline"],
+      "prompt": "Research the 2025-2026 landscape of autonomous AI agents and produce a slide deck comparing the top five frameworks with citations."
+    },
+    {
+      "id": "seed-03-llm-quant-zh",
+      "locale": "zh",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "comparison_matrix", "chart_callout", "two_column_split"],
+      "prompt": "整理大模型量化（GPTQ / AWQ / SmoothQuant / MLX）最新论文，做一份带 benchmark 数字的对比 PPT"
+    },
+    {
+      "id": "seed-04-q4-okrs-en",
+      "locale": "en",
+      "artifact_kind": "pptx",
+      "density": "medium",
+      "citation_required": false,
+      "expected_layouts": ["cover", "kpi_grid", "card_grid", "timeline"],
+      "prompt": "Draft a Q4 OKR review deck for a 12-person platform team: highlights, misses, and next-quarter bets."
+    },
+    {
+      "id": "seed-05-rag-survey-zh",
+      "locale": "zh",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "architecture_flow", "comparison_matrix", "section_divider"],
+      "prompt": "深度调研 RAG（检索增强生成）最新进展，重点是 GraphRAG 与 Agentic RAG，出一份中文 PPT 综述"
+    },
+    {
+      "id": "seed-06-vla-robot-en",
+      "locale": "en",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "timeline", "comparison_matrix", "chart_callout"],
+      "prompt": "Survey vision-language-action models for robotics in 2025 and produce a research deck with at least 8 paper citations."
+    },
+    {
+      "id": "seed-07-fusion-intro-zh",
+      "locale": "zh",
+      "artifact_kind": "pptx",
+      "density": "short",
+      "citation_required": false,
+      "expected_layouts": ["cover", "card_grid", "architecture_flow"],
+      "prompt": "做一份 fusion 生态的介绍 PPT，突出 mlx + gateway + harness + cowork + agent-studio 五层"
+    },
+    {
+      "id": "seed-08-fin-q3-en",
+      "locale": "en",
+      "artifact_kind": "pptx",
+      "density": "medium",
+      "citation_required": false,
+      "expected_layouts": ["cover", "kpi_grid", "chart_callout", "two_column_split"],
+      "prompt": "Build a Q3 financial summary deck: revenue, churn, runway, and three recommendations."
+    },
+    {
+      "id": "seed-09-transformer-zh",
+      "locale": "zh",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "timeline", "architecture_flow", "comparison_matrix"],
+      "prompt": "梳理 Transformer 架构从 Attention is All You Need 到最新变体的演进，做 PPT 报告"
+    },
+    {
+      "id": "seed-10-privacy-en",
+      "locale": "en",
+      "artifact_kind": "docx",
+      "density": "medium",
+      "citation_required": false,
+      "expected_layouts": [],
+      "prompt": "Write a privacy policy draft for a local-first AI desktop app, two pages, plain English."
+    },
+    {
+      "id": "seed-11-marketplace-zh",
+      "locale": "zh",
+      "artifact_kind": "docx",
+      "density": "medium",
+      "citation_required": false,
+      "expected_layouts": [],
+      "prompt": "写一份 fusion 插件市场的产品需求文档（PRD），包含角色、功能列表、验收标准"
+    },
+    {
+      "id": "seed-12-ecommerce-zh",
+      "locale": "zh",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "comparison_matrix", "kpi_grid", "card_grid"],
+      "prompt": "分析 2025 抖音电商趋势，包括头部主播 GMV 数据，做一份带数字的 PPT"
+    },
+    {
+      "id": "seed-13-mlx-bench-en",
+      "locale": "en",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "chart_callout", "comparison_matrix", "kpi_grid"],
+      "prompt": "Compare MLX vs llama.cpp vs vLLM inference throughput on Apple Silicon and produce a benchmark deck."
+    },
+    {
+      "id": "seed-14-k12-math-zh",
+      "locale": "zh",
+      "artifact_kind": "pptx",
+      "density": "medium",
+      "citation_required": false,
+      "expected_layouts": ["cover", "two_column_split", "card_grid"],
+      "prompt": "做一份给初一学生的有理数复习 PPT，含例题和易错点"
+    },
+    {
+      "id": "seed-15-roadmap-en",
+      "locale": "en",
+      "artifact_kind": "pptx",
+      "density": "short",
+      "citation_required": false,
+      "expected_layouts": ["cover", "timeline", "kpi_grid"],
+      "prompt": "One-page product roadmap deck for 2026 H1, three themes, five milestones."
+    },
+    {
+      "id": "seed-16-security-zh",
+      "locale": "zh",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "comparison_matrix", "two_column_split", "architecture_flow"],
+      "prompt": "整理 LLM 应用最新安全威胁（提示词注入 / 数据投毒 / 模型反演），做一份带缓解方案的 PPT"
+    },
+    {
+      "id": "seed-17-hr-headcount-en",
+      "locale": "en",
+      "artifact_kind": "xlsx",
+      "density": "short",
+      "citation_required": false,
+      "expected_layouts": [],
+      "prompt": "Build a 2026 headcount plan spreadsheet: 6 roles, monthly start dates, fully-loaded cost column."
+    },
+    {
+      "id": "seed-18-meeting-notes-zh",
+      "locale": "zh",
+      "artifact_kind": "docx",
+      "density": "short",
+      "citation_required": false,
+      "expected_layouts": [],
+      "prompt": "把以下会议记录整理成正式纪要：张三提到 Q4 预算需要追加 20%；李四确认新架构月底上线；王五担心测试覆盖不足"
+    },
+    {
+      "id": "seed-19-multimodal-en",
+      "locale": "en",
+      "artifact_kind": "pptx",
+      "density": "deep",
+      "citation_required": true,
+      "expected_layouts": ["cover", "comparison_matrix", "architecture_flow", "chart_callout"],
+      "prompt": "Survey multimodal LLMs released in 2025 (vision + audio + video) and produce a deck with benchmarks and paper citations."
+    },
+    {
+      "id": "seed-20-oncall-zh",
+      "locale": "zh",
+      "artifact_kind": "docx",
+      "density": "medium",
+      "citation_required": false,
+      "expected_layouts": [],
+      "prompt": "写一份 fusion 平台 on-call 值班手册，包含故障分级、升级路径、常见告警处置"
+    }
+  ]
+}
