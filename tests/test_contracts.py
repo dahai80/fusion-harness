@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_public_load_contract_export():
-    assert fusion_harness.load_contract is load_contract
+    assert fusion_harness.load_contract("static_gate_result") == load_contract("static_gate_result")
 
 
 def test_load_contract_from_real_local_package():

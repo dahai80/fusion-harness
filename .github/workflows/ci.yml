@@ -22,7 +22,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
-      - run: pip install -e ".[test]" ruff
+      - run: pip install -e ".[test,contracts]" ruff
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest tests/ -q
