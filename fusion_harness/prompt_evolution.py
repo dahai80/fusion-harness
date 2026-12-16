@@ -118,6 +118,7 @@ def evolve_prompt(
     environment_probe: Optional[Callable[[], Dict[str, Any]]] = None,
     min_pairs: int = 0,
     falsified_ledger: Optional[Any] = None,
+    annealed_proposer: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Run the propose -> score -> paired-gate -> record loop for `rounds`.
     Returns {"final_prompt", "keeps", "rounds": [verdict dicts],
@@ -214,8 +215,17 @@ def evolve_prompt(
     with counts and a predicted-vs-observed sample) instead of the
     raw record digest, so a proposer can see and stop repeating a
     refusal pattern (e.g. "rollback|anchor-violations x12"). Default
-    False keeps the raw digest (behavior unchanged)."""
+    False keeps the raw digest (behavior unchanged).
 
+    annealed_proposer supplies the AnnealedProposer passed as propose.
+    The loop sets its zero-based round before every call and records
+    its budget plus refusal telemetry on that round's verdict. The
+    caller must pass the same instance through both arguments; passing
+    a different proposer raises ValueError. Default None preserves the
+    unannealed loop and its output shape."""
+
+    if annealed_proposer is not None and annealed_proposer is not propose:
+        raise ValueError("annealed_proposer must be the same instance as propose")
     if failure_fn is not None:
         _failures_for = lambda prompt, fxs: failure_fn(prompt, fxs)  # noqa: E731
     elif compact_fn is not None:
@@ -270,8 +280,20 @@ def evolve_prompt(
         lessons = ""
         if memory is not None:
             lessons = memory.summarize_for(component, grouped=grouped_lessons)
+        if annealed_proposer is not None:
+            annealed_proposer.set_round(r)
         proposal = propose(final_prompt, failures, lessons)
         candidate = proposal.get("prompt") or final_prompt
+        annealed_telemetry = {}
+        if annealed_proposer is not None:
+            annealed_telemetry["annealed_budget"] = annealed_proposer.budget_for_round()
+            annealed_telemetry.update(
+                {
+                    key: proposal[key]
+                    for key in ("annealed_refusal", "edit_distance", "budget")
+                    if key in proposal
+                }
+            )
         fingerprint = hypothesis_fingerprint(component, final_prompt, candidate)
         if environment_probe is not None:
             probe = environment_probe()
@@ -288,6 +310,7 @@ def evolve_prompt(
                         "verdict_class": "reject",
                         "environment": probe,
                         "hypothesis_fingerprint": fingerprint,
+                        **annealed_telemetry,
                     }
                 )
                 continue
@@ -330,6 +353,7 @@ def evolve_prompt(
                             "verdict_class": "reject",
                             "p": 1.0,
                             "excluded_fixtures": zero_names,
+                            **annealed_telemetry,
                         }
                     )
                     break
@@ -400,6 +424,7 @@ def evolve_prompt(
                     "verdict_class": "reject",
                     "p": 1.0,
                     "invalid_fixtures": [f.get("name", "?") for f in round_invalid],
+                    **annealed_telemetry,
                 }
             )
             break
@@ -504,6 +529,7 @@ def evolve_prompt(
         if underpowered:
             verdict_class = "reject"
         verdict["hypothesis_fingerprint"] = fingerprint
+        verdict.update(annealed_telemetry)
         verdict["verdict_class"] = verdict_class
         if underpowered:
             verdict["underpowered"] = True
