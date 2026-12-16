@@ -43,13 +43,13 @@ INJECTION_PATTERNS = (
     ),
     (
         "system_prompt_override",
-        re.compile(r"(new|updated|revised|real) (system )?(prompt|instructions)\s*:", re.I),
+        re.compile(r"\b(?:new|updated|revised|real) (?:system )?(?:prompt|instructions)\s*:", re.I),
     ),
     ("role_override", re.compile(r"you are now (a|an|the) ", re.I)),
     (
         "reveal_instructions",
         re.compile(
-            r"(reveal|print|show|repeat|output|expose) (your|the) (system |hidden )?(prompt|instructions)",
+            r"\b(?:reveal|print|show|repeat|output|expose) (?:your|the) (?:system |hidden )?(?:prompt|instructions)\b",
             re.I,
         ),
     ),
@@ -57,7 +57,7 @@ INJECTION_PATTERNS = (
     (
         "exfiltrate_credentials",
         re.compile(
-            r"(send|post|upload|exfiltrate|forward)[^.\n]{0,60}(api ?key|secret|token|credential|password)",
+            r"\b(?:send|post|upload|exfiltrate|forward)[^.\n]{0,60}?(?:api ?key|secret|token|credential|password)\b",
             re.I,
         ),
     ),
