@@ -234,3 +234,59 @@ def test_compare_paired_noninferiority_rollback_still_fires():
     cand = [0.50, 0.51, 0.49, 0.52, 0.50, 0.53]
     result = compare_paired(inc, cand, seed=7, noninferiority_margin=0.05)
     assert result["verdict"] == "rollback"
+
+
+def test_anchor_severity_returns_zero_when_no_violations():
+    from fusion_harness.selection import anchor_severity
+
+    anchors = {"math": 0.8, "code": 0.9}
+    names = ["math", "code"]
+    means = [0.85, 0.92]
+    result = anchor_severity(anchors, names, means, anchor_tol=0.05)
+    assert result["severity"] == 0.0
+    assert result["violations"] == []
+
+
+def test_anchor_severity_computes_weighted_loss():
+    from fusion_harness.selection import anchor_severity
+
+    anchors = {"math": 0.8, "code": 0.9}
+    names = ["math", "code"]
+    means = [0.7, 0.92]
+    result = anchor_severity(anchors, names, means, anchor_tol=0.05)
+    assert result["severity"] > 0.0
+    assert "math" in result["violations"]
+    assert result["total_loss"] > 0.0
+    assert result["max_loss"] > 0.0
+
+
+def test_anchor_severity_asymmetric_weight():
+    from fusion_harness.selection import anchor_severity
+
+    anchors = {"math": 0.8}
+    names = ["math"]
+    means = [0.7]
+    symmetric = anchor_severity(anchors, names, means, anchor_tol=0.05)
+    asymmetric = anchor_severity(anchors, names, means, anchor_tol=0.05, loss_weight=2.0)
+    assert asymmetric["severity"] > symmetric["severity"]
+
+
+def test_anchor_severity_skips_unknown_fixtures():
+    from fusion_harness.selection import anchor_severity
+
+    anchors = {"math": 0.8}
+    names = ["math", "unknown_fixture"]
+    means = [0.85, 0.1]
+    result = anchor_severity(anchors, names, means, anchor_tol=0.05)
+    assert result["severity"] == 0.0
+
+
+def test_anchor_severity_within_tolerance():
+    from fusion_harness.selection import anchor_severity
+
+    anchors = {"math": 0.8}
+    names = ["math"]
+    means = [0.77]
+    result = anchor_severity(anchors, names, means, anchor_tol=0.05)
+    assert result["severity"] == 0.0
+    assert result["violations"] == []
