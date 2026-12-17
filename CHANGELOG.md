@@ -7,14 +7,20 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.60.1
-updated: 2026-12-16
+version: 0.61.0
+updated: 2026-12-17
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.61.0 (2026-12-17)
+
+### Added
+
+- Chaos engineering suite primitives (#328, PR #346): `fusion_harness/chaos.py` — pure-stdlib library (Litmus/Gremlin pattern) for Office architecture v1.4-final ch.11 P1-GA / ch.12 chaos SLA. `BoundedAdmissionGate` (max_queue_depth → 429 + growing Retry-After), `FaultAction`/`ScriptedFaultInjector` (wall-clock schedule, injectable execute fn) + `ProcessFaultInjector` (real SIGKILL / SIGSTOP+SIGCONT / socket-close partition / disk-full hook), `submit_with_backoff` (exponential backoff; exhaustion → FAILED_SAFE record, never a silent hang), `InvariantChecker` (per-process RSS cap, FSM transition-table validity, orphan detection, tenant cross-leak scan, 429-actually-fired), `ChaosOrchestrator`/`run_soak` (config-scaled load shape — CI seconds, production 72h default — with 80/15/5 soak-mix targets and JSONL `SoakReport`). Consumers (fusion-office / fusion-supervisor) wire real endpoints and execute the 72h soak against the real topology.
 
 ## 0.60.1 (2026-12-16)
 
