@@ -211,6 +211,7 @@ __all__ = [
     "AnalysisPlanMismatch",
     "HoldoutSplit",
     "VERDICTS",
+    "anchor_severity",
     "compare",
     "compare_paired",
 ]
@@ -389,6 +390,41 @@ def compare_paired(
         stat,
     )
     return result
+
+
+def anchor_severity(
+    anchor_levels: Dict[str, float],
+    scored_names: Sequence[str],
+    candidate_means: Sequence[float],
+    anchor_tol: float,
+    loss_weight: float = 1.0,
+) -> Dict[str, Any]:
+    """Continuous anchor-violation severity (SAGE-inspired, arXiv 2609.36043).
+    Where anchor_violations returns a binary list, this returns weighted
+    severity: sum of per-fixture losses below the anchor tolerance,
+    optionally amplified by loss_weight for asymmetric penalty (SAGE's
+    key insight: regressions on already-solved items deserve heavier
+    punishment than equal-magnitude gains deserve reward).
+    Returns dict with severity (0.0 = clean), violations list,
+    total_loss (unweighted), max_loss (worst single fixture)."""
+    violations = []
+    total_loss = 0.0
+    max_loss = 0.0
+    for name, cand_mean in zip(scored_names, candidate_means):
+        if name not in anchor_levels:
+            continue
+        deficit = anchor_levels[name] - anchor_tol - cand_mean
+        if deficit > 0:
+            violations.append(name)
+            total_loss += deficit
+            max_loss = max(max_loss, deficit)
+    severity = total_loss * loss_weight
+    return {
+        "severity": severity,
+        "violations": violations,
+        "total_loss": total_loss,
+        "max_loss": max_loss,
+    }
 
 
 def anchor_violations(
