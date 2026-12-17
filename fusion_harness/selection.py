@@ -275,6 +275,7 @@ def compare_paired(
     seed: int = 0,
     stat: str = "mean",
     trim_frac: float = 0.125,
+    noninferiority_margin: float = 0.0,
 ) -> Dict[str, Any]:
     """Paired gate for same-fixture A/B trials: per-pair deltas, two-sided
     sign-flip permutation on the mean delta. Use when both arms score the
@@ -300,7 +301,16 @@ def compare_paired(
 
     The stat choice must be fixed before unblinding (preregistration
     discipline); switching stats after seeing the gate refuse is
-    selection on the monitor."""
+    selection on the monitor.
+
+    noninferiority_margin (arXiv 2611.10787 TRUST): when > 0, the null
+    hypothesis shifts from "no improvement" to "unacceptable loss"
+    (H0: delta <= -margin vs H1: delta > -margin). This increases
+    statistical power by tolerating a small performance dip in exchange
+    for accepting more beneficial updates. A candidate that scores
+    slightly below the incumbent but within the margin is accepted as
+    non-inferior. Set margin=0 (default) for the published behavior.
+    """
     if stat not in ("mean", "sign", "trimmed_mean"):
         raise ValueError("stat must be one of: mean, sign, trimmed_mean")
     if stat == "trimmed_mean" and not 0.0 <= trim_frac < 0.5:
@@ -317,8 +327,13 @@ def compare_paired(
         p = 1.0
         n_used = 0
     else:
-        deltas = [c - i for i, c in zip(inc, cand)]
-        mean_delta = _mean(deltas)
+        raw_deltas = [c - i for i, c in zip(inc, cand)]
+        mean_delta = _mean(raw_deltas)
+        if noninferiority_margin > 0.0:
+            deltas = [d + noninferiority_margin for d in raw_deltas]
+        else:
+            deltas = raw_deltas
+        shifted_mean = _mean(deltas)
         rng = random.Random(seed)
         if stat == "sign":
             p, n_used = _sign_test_p(deltas)
@@ -326,7 +341,7 @@ def compare_paired(
             p, n_used = _trimmed_mean_p(deltas, trim_frac, seed)
         else:
             n_used = len(deltas)
-            observed = abs(mean_delta)
+            observed = abs(shifted_mean)
             n = len(deltas)
             if observed == 0.0:
                 p = 1.0
@@ -347,9 +362,10 @@ def compare_paired(
                     if abs(total / n) >= observed - 1e-12:
                         count += 1
                 p = (count + 1) / (trials + 1)
-    if mean_delta > band_floor and p < alpha:
+    effective_floor = band_floor - noninferiority_margin
+    if mean_delta > effective_floor and p < alpha:
         verdict = "keep"
-    elif mean_delta < -band_floor and p < alpha:
+    elif mean_delta < -(band_floor + noninferiority_margin) and p < alpha:
         verdict = "rollback"
     else:
         verdict = "inconclusive"
@@ -362,6 +378,7 @@ def compare_paired(
         "delta": mean_delta,
         "stat": stat,
         "n_pairs_used": n_used,
+        "noninferiority_margin": noninferiority_margin,
     }
     logger.info(
         "selection-paired verdict=%s delta=%.4f p=%.4f n_pairs=%d stat=%s",
