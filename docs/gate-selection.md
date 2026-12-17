@@ -66,6 +66,14 @@ pre-registration, not tuning knobs. A gate that changes after refusing
 a candidate is a monitor leak (the loop will keep proposing until the
 gate says yes by chance).
 
+Onus (arXiv 2612.21080) quantifies the cost of greedy best-of-N
+selection: accepting the best-scoring candidate keeps pure noise in
+30% of single-candidate comparisons, rising to 58% for best-of-eight.
+A pre-registered paired gate reduces this to 0.07% (single) and 0.81%
+(best-of-8). The lesson: never select candidates by raw score alone;
+always pair with a statistical gate that accounts for the number of
+candidates evaluated.
+
 ## Canary integrity probe
 
 `fusion_harness.satisfiability.detect_canary` is the mirror of the
