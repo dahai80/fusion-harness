@@ -131,6 +131,23 @@ updates when every proposal trades a category away. The check is also
 available standalone as `selection.anchor_violations` for consumer
 loops that drive `compare_paired` directly.
 
+Seed Agent (arXiv 2612.12330) confirms the trade-off empirically:
+the acceptance test did NOT earn its cost in growth (keeping every
+proposal grew as much), but it bought fewer harmful changes (10/117
+vs 58/210 under cheaper rules). The gate's value is harm prevention,
+not growth acceleration. Masked Erosion (arXiv 2610.38392) adds a
+caveat: anchor checks alone cannot detect safeguard redundancy
+erosion — a fixture can pass while losing defensive depth that only
+matters under a weaker model. Freezing safety-critical fixture text
+is the complementary discipline.
+
+For continuous severity scoring (not just binary violations), use
+`selection.anchor_severity(anchor_levels, scored_names,
+candidate_means, anchor_tol, loss_weight)`. The `loss_weight`
+parameter (default 1.0) implements SAGE's asymmetric penalty:
+set > 1.0 to punish regressions on already-solved items more
+heavily than equal-magnitude gains deserve reward.
+
 ## Scorer-fault semantics (`evolve_prompt(scorer_retries=...)`)
 
 A scorer exception is an infrastructure fault, not a measurement.
