@@ -399,6 +399,18 @@ from fusion_harness.routing_headers import (
     observe_receipt,
     react_to_budget_warn,
 )
+from fusion_harness.chaos import (
+    BoundedAdmissionGate,
+    ChaosConfig,
+    ChaosError,
+    ChaosOrchestrator,
+    FaultAction,
+    InvariantChecker,
+    ProcessFaultInjector,
+    ScriptedFaultInjector,
+    SoakReport,
+    submit_with_backoff,
+)
 
 KERNEL_VERSION = "0.33.0"
 
@@ -690,4 +702,14 @@ __all__ = [
     "FAILURE_LEXEMES",
     "GateVerdict",
     "verify_report",
+    "BoundedAdmissionGate",
+    "ChaosConfig",
+    "ChaosError",
+    "ChaosOrchestrator",
+    "FaultAction",
+    "InvariantChecker",
+    "ProcessFaultInjector",
+    "ScriptedFaultInjector",
+    "SoakReport",
+    "submit_with_backoff",
 ]
