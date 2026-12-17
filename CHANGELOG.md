@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.61.0
+version: 0.62.0
 updated: 2026-12-17
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.62.0 (2026-12-17)
+
+### Added
+
+- Noninferiority gate for `compare_paired` (PR #348, arXiv 2611.10787 TRUST-inspired): opt-in `noninferiority_margin > 0` shifts the null from "no improvement" to "unacceptable loss" (H0: delta ≤ −margin) — a candidate scoring slightly below the incumbent but within the margin is accepted as non-inferior, increasing statistical power for beneficial updates. Rollback symmetrically requires a loss beyond `band_floor + margin`. Default 0 reproduces the published behavior byte-identically (verdict, p, and all report fields).
 
 ## 0.61.0 (2026-12-17)
 
