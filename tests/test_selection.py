@@ -184,3 +184,53 @@ def test_compare_paired_length_mismatch_raises():
         assert "same length" in str(exc)
     else:
         raise AssertionError("mismatched pairs must raise")
+
+
+def test_compare_paired_noninferiority_accepts_within_margin():
+    from fusion_harness.selection import compare_paired
+
+    inc = [0.70, 0.72, 0.69, 0.71, 0.70, 0.73]
+    cand = [0.68, 0.70, 0.67, 0.69, 0.68, 0.71]
+    result = compare_paired(inc, cand, seed=7, noninferiority_margin=0.05)
+    assert result["verdict"] == "keep"
+    assert result["delta"] < 0.0
+    assert result["noninferiority_margin"] == 0.05
+
+
+def test_compare_paired_noninferiority_rejects_beyond_margin():
+    from fusion_harness.selection import compare_paired
+
+    inc = [0.70, 0.72, 0.69, 0.71, 0.70, 0.73]
+    cand = [0.60, 0.62, 0.59, 0.61, 0.60, 0.63]
+    result = compare_paired(inc, cand, seed=7, noninferiority_margin=0.05)
+    assert result["verdict"] != "keep"
+
+
+def test_compare_paired_noninferiority_zero_margin_is_default():
+    from fusion_harness.selection import compare_paired
+
+    inc = [0.70, 0.72, 0.69]
+    cand = [0.68, 0.70, 0.67]
+    result_default = compare_paired(inc, cand, seed=7)
+    result_zero = compare_paired(inc, cand, seed=7, noninferiority_margin=0.0)
+    assert result_default["verdict"] == result_zero["verdict"]
+    assert result_default["p"] == result_zero["p"]
+
+
+def test_compare_paired_noninferiority_improvement_still_keeps():
+    from fusion_harness.selection import compare_paired
+
+    inc = [0.60, 0.61, 0.59, 0.62, 0.60, 0.63]
+    cand = [0.85, 0.86, 0.84, 0.87, 0.85, 0.88]
+    result = compare_paired(inc, cand, seed=7, noninferiority_margin=0.05)
+    assert result["verdict"] == "keep"
+    assert result["delta"] > 0.0
+
+
+def test_compare_paired_noninferiority_rollback_still_fires():
+    from fusion_harness.selection import compare_paired
+
+    inc = [0.85, 0.86, 0.84, 0.87, 0.85, 0.88]
+    cand = [0.50, 0.51, 0.49, 0.52, 0.50, 0.53]
+    result = compare_paired(inc, cand, seed=7, noninferiority_margin=0.05)
+    assert result["verdict"] == "rollback"
