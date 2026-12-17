@@ -167,6 +167,34 @@ noise_k)` and pass the result as `band_floor`. The estimator validates
 paired lengths and equal trials per fixture; fewer than 2 trials
 returns 0.0.
 
+## Noninferiority gate (`compare_paired(noninferiority_margin=...)`)
+
+The default null hypothesis is "no improvement" (delta = 0). TRUST
+(arXiv 2611.10787) shows that shifting to "unacceptable loss"
+(delta <= -margin) increases statistical power: more beneficial updates
+are accepted while the false-accept rate stays controlled. Their greedy
+gate accepted 45.59% inferior updates; noninferiority testing with
+e-value control reduced this to 2.78%.
+
+Our implementation shifts per-pair deltas by `+noninferiority_margin`
+before the permutation test, then adjusts verdict thresholds. A
+candidate that scores slightly below the incumbent but within the
+margin is accepted as non-inferior. Default margin=0 preserves
+published behavior exactly.
+
+Use when the loop can tolerate a small performance dip in exchange
+for faster exploration (e.g. early-stage prompt search where the
+incumbent is weak). Do NOT use in production gates where any
+regression is unacceptable.
+
+SAGE (arXiv 2609.36043) independently validates the per-item paired
+approach: asymmetric regression penalty on already-solved items
+recovers baseline exactly at the boundary while filtering unreliable
+gains (regression rate 36.5% to 0% on LiveMath, 42.8% to 0% on
+OfficeQA). Our anchor violations serve the same role as SAGE's
+asymmetric penalty; the noninferiority margin adds the complementary
+direction (tolerating small average dips).
+
 ## Setup digest (`setup_digest`)
 
 Every `EvolutionRecord.eval_context` carries `setup_digest`: a hash of
