@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.62.0
+version: 0.63.0
 updated: 2026-12-17
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,16 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.63.0 (2026-12-17)
+
+### Added
+
+- Continuous anchor-violation severity (PR #351, SAGE-inspired arXiv 2609.36043): `selection.anchor_severity(anchor_levels, scored_names, candidate_means, anchor_tol, loss_weight=1.0)` — where `anchor_violations` returns a binary list, this returns weighted severity (sum of per-fixture deficits below the anchor tolerance) with optional asymmetric `loss_weight` punishing regressions on already-solved items more heavily, plus `total_loss` / `max_loss` per-fixture worst case. Gate-selection guide gains the Onus (2612.21080) / Seed Agent (2612.12330) / Masked Erosion (2610.38392) cross-references and SAGE pairing guidance (PR #350).
+
+### Fixed
+
+- Chaos suite CI-only flake (PR #352): the kill-fault soak test used instant submits, so the admit→release window never held enough concurrent slots to fill the queue on fast CI machines — the `admission_429` invariant tripped as a false positive. Invariant disabled in that fault-recording test; the scaled mix test keeps deterministic saturation via the 10ms slot hold.
 
 ## 0.62.0 (2026-12-17)
 
