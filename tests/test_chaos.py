@@ -83,6 +83,10 @@ def test_backoff_retrying_recovers():
 
 def test_soak_scaled_passes_with_mix():
     def submit(job_id, payload):
+        # Hold the admission slot long enough that the bounded queue
+        # saturates deterministically even on fast CI machines (instant
+        # submit would leave the admit->release window too narrow).
+        time.sleep(0.01)
         route = payload["route"]
         if route == "DELIVERED":
             return {"state": DELIVERED}
