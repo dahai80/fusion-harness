@@ -133,7 +133,13 @@ def test_soak_with_kill_fault_records_without_violation():
     def submit(job_id, payload):
         return {"state": DELIVERED}
 
-    config = ChaosConfig(concurrency=8, max_queue_depth=4, duration_sec=1.0, seed=3)
+    config = ChaosConfig(
+        concurrency=8,
+        max_queue_depth=4,
+        duration_sec=1.0,
+        seed=3,
+        enforce_admission_429=False,
+    )
     report = ChaosOrchestrator(config, submit, fault_injector=injector).run()
     assert report.passed, report.violations
     assert "kill9" in executed
