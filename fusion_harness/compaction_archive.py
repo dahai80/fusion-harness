@@ -11,6 +11,7 @@ link emitted is resolvable by the harness rehydration path; a dangling
 link raises DanglingLinkError (a bug, never a degraded mode).
 """
 
+import copy
 import json
 import logging
 import os
@@ -41,15 +42,30 @@ class CompactionArchive:
         if not os.path.exists(self.path):
             return
         try:
+            # Issue #363: index by the stored span id, not by file
+            # position — a positionally-skipped corrupt line shifted every
+            # later span one index early, so emitted links resolved to the
+            # wrong span (or dangled). Missing ids keep a None slot and
+            # any link into one raises loudly.
+            loaded: dict[int, dict] = {}
             with open(self.path, "r", encoding="utf-8") as fh:
                 for line in fh:
                     line = line.strip()
                     if not line:
                         continue
                     try:
-                        self._spans.append(json.loads(line))
+                        span = json.loads(line)
                     except ValueError as exc:
                         logger.error("archive corrupt line skipped: %s", exc)
+                        continue
+                    sid = span.get("id") if isinstance(span, dict) else None
+                    if not isinstance(sid, int) or sid < 0:
+                        logger.error("archive span without valid id skipped: %r", sid)
+                        continue
+                    if sid in loaded:
+                        logger.error("archive duplicate span id=%d, last wins", sid)
+                    loaded[sid] = span
+            self._spans = [loaded.get(i) for i in range(max(loaded) + 1)] if loaded else []
             logger.info("compaction archive restored spans=%d", len(self._spans))
         except OSError as exc:
             logger.error("compaction archive load failed: %s", exc)
@@ -59,9 +75,12 @@ class CompactionArchive:
         Append-only — previously stored spans are untouched."""
         with self._lock:
             span = {"id": len(self._spans), "messages": list(messages or [])}
-            self._spans.append(span)
             tmp = self.path + ".tmp"
             mode = "a" if os.path.exists(self.path) else "w"
+            # Issue #363: the write happens BEFORE the in-memory append —
+            # a failed write used to leave the span in memory with the
+            # file diverged, so later emitted links resolved to the wrong
+            # span after restart.
             if mode == "w":
                 with open(tmp, "w", encoding="utf-8") as fh:
                     fh.write(json.dumps(span, ensure_ascii=False) + "\n")
@@ -69,6 +88,7 @@ class CompactionArchive:
             else:
                 with open(self.path, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(span, ensure_ascii=False) + "\n")
+            self._spans.append(span)
             link = LINK_PREFIX + str(span["id"])
             logger.info(
                 "archive span appended id=%d messages=%d", span["id"], len(span["messages"])
@@ -83,10 +103,15 @@ class CompactionArchive:
             raise DanglingLinkError("malformed archive link: %r" % (link,))
         idx = int(m.group(1))
         with self._lock:
-            if idx < 0 or idx >= len(self._spans):
+            span = self._spans[idx] if 0 <= idx < len(self._spans) else None
+            if span is None:
                 logger.error("dangling archive link resolved=%s spans=%d", link, len(self._spans))
                 raise DanglingLinkError(link)
-            return list(self._spans[idx]["messages"])
+            # Issue #363: hand out a deep copy — resolved messages are
+            # replayed into live context and consumers mutate them in
+            # place; sharing the dicts let an edit silently rewrite the
+            # append-only archive's in-memory view.
+            return copy.deepcopy(span["messages"])
 
     def __len__(self) -> int:
         with self._lock:
