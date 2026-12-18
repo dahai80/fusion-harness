@@ -422,3 +422,66 @@ class TestBusEvents:
         rt.send(TeamMessage(type="text", sender="lead", recipient="worker1", body="b"))
         assert "team.task.added" in events
         assert "team.msg.sent" in events
+
+
+class TestIssue380:
+    def test_t1_reset_to_todo_clears_assignee(self):
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt.activate()
+        tid = rt.add_task(TeamTask(title="t1", detail="d"))
+        rt.transition_task(tid, "in_progress")
+        rt.claim_task(tid, "worker1")
+        rt.transition_task(tid, "todo")
+        assert rt.task(tid).assignee is None, "pick-pool return must clear stale assignee"
+        assert rt.claim_task(tid, "worker2") is True
+        assert rt.claim_task(tid, "worker1") is False
+
+    def test_t2_member_spent_survives_roundtrip(self):
+        state_dir = temp_dir()
+        rt = TeamRuntime(_definition(), state_dir=state_dir)
+        rt.activate()
+        rt._member_spent["worker1"] = 80
+        path = os.path.join(state_dir, "state.json")
+        rt.save_state(path)
+        rt2 = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt2.load_state(path)
+        assert rt2.member_spend() == {"worker1": 80}
+
+    def test_t2_load_legacy_state_without_ledger(self):
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt.activate()
+        rt._member_spent["worker1"] = 80
+        path = os.path.join(temp_dir(), "legacy.json")
+        rt.save_state(path)
+        data = json.load(open(path))
+        del data["member_spent"]
+        json.dump(data, open(path, "w"))
+        rt2 = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt2.load_state(path)
+        assert rt2.member_spend() == {}, "older state files load with empty ledger"
+
+    def test_t4_send_after_disband_rejected(self):
+        state_dir = temp_dir()
+        rt = TeamRuntime(_definition(), state_dir=state_dir)
+        rt.activate()
+        inbox = os.path.join(state_dir, "inboxes", "worker1.json")
+        rt.send(TeamMessage(type="text", sender="lead", recipient="worker1", body="pre"))
+        assert os.path.exists(inbox)
+        rt.disband(cleanup_inboxes=True)
+        assert not os.path.exists(inbox)
+        with pytest.raises(TeamStateError, match="DISBANDED"):
+            rt.send(TeamMessage(type="text", sender="lead", recipient="worker1", body="m"))
+        assert not os.path.exists(inbox), "no inbox file recreated after disband"
+
+    def test_t5_resubmit_after_approved(self):
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt.activate()
+        tid = rt.add_task(TeamTask(title="t1", detail="d", requires_independent_review=True))
+        # requires_independent_review auto-promotes to needs_review on
+        # construction; the reviewer records directly.
+        assert rt.task(tid).review_state == "needs_review"
+        rt.record_review(tid, "worker2", "approved")
+        assert rt.task(tid).review_state == "approved"
+        # Issue #380 T5: rework loop may resubmit from approved.
+        rt.submit_for_review(tid)
+        assert rt.task(tid).review_state == "needs_review"
