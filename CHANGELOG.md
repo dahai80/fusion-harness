@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.68.0
+version: 0.69.0
 updated: 2026-12-18
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,16 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.69.0 (2026-12-18)
+
+### Fixed
+
+- Audit hardening batch (PR #390, one commit per issue):
+  - Budget settlement (#382): `TaskBudgetLedger.settle` records carry `usage` plus `attempt_id`/`turn_id`, and `project_to_settlements` normalizes legacy inline-metrics records — stage-0 totals equal the task ledger's settled compute instead of silently reporting 0, and settlement keys keep attempt/turn granularity. `TurnWasteTracker.record_error` counts distinct turns per signature: three identical failures inside one turn are one repeated error and no longer trip CIRCUIT_BREAK from a single turn. `record_format_failure` returns True once per turn regardless of kind, matching its docstring.
+  - Usage ledger (#383): `PostLlmEvent` gains `prompt_total`/`completion_tokens`; `tokens_in` no longer double-subtracts the cache discount (it went negative on cache-heavy calls), `tokens_out` records completions instead of a hardcoded 0, and in-memory rows are skipped when SQLite is attached (`_rows()` reads only the DB — `_memory` grew unbounded for the process lifetime).
+  - Permissions (#384): `path_scope` matching applies a path boundary (`/tmp/build` no longer matches `/tmp/build2`); an args dict with no path-like strings no longer matches a path-restricted rule; `load_file_rules` normalizes rule action case (`DENY` -> `deny`) and skips unknown actions loudly — an inert loaded deny rule silently became an allow under APPROVED mode.
+  - Hooks (#386): a timed-out command hook kills its child process (`wait_for` cancelled the coroutine but leaked the orphan); `fire()` aggregates `additional_context` / `system_message` / `updated_input` by newline concatenation instead of last-wins overwrite.
 
 ## 0.68.0 (2026-12-18)
 
