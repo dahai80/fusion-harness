@@ -15,6 +15,7 @@ cached-vs-uncached price gap). Three kernel guards:
   violations.
 """
 
+import json
 import logging
 from typing import Any, Dict, List, Sequence
 
@@ -56,8 +57,11 @@ def check_append_only(
 
 def mask_tools(tools: List[Dict[str, Any]], available: Sequence[str]) -> List[Dict[str, Any]]:
     """Express tool availability as a mask on an unchanged list: order and
-    length are preserved (KV prefix stays valid); unavailable tools get
-    x-fusion-masked=true instead of being removed."""
+    length are preserved; unavailable tools get x-fusion-masked=true
+    instead of being removed. Note: the mask flag itself changes the
+    serialized tool bytes, so an availability flip still re-prefills the
+    KV cache from that tool's position — a smaller break than removal,
+    not zero."""
     available_set = set(available)
     masked = []
     for tool in tools:
@@ -125,7 +129,12 @@ def prefix_regression_report(
         parts = [str(req.get("system", ""))]
         for tool in tools:
             name = tool.get("name") or tool.get("function", {}).get("name") or ""
-            parts.append("%s=%s" % (name, tool.get("schema_json", "")))
+            # Issue #357: canonical full-dict serialization instead of the
+            # single schema_json lookup — real provider shapes (OpenAI
+            # function.parameters, MCP inputSchema) carry the schema in
+            # other keys, and a key-shape miss rendered an empty schema so
+            # mid-session tool mutations were invisible to the oracle.
+            parts.append("%s=%s" % (name, json.dumps(tool, sort_keys=True)))
         for msg in req.get("history") or []:
             parts.append("%s:%s" % (msg.get("role", ""), msg.get("content", "")))
         return "\n".join(parts)
