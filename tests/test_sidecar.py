@@ -191,7 +191,9 @@ def test_approval_is_one_shot_not_tool_wide_issue_370(harness):
         id=2,
     )
     assert adm["result"]["needs_approval"] is True
-    ok = _rpc(harness, "resolve", {"approval_id": adm["result"]["approval_id"], "approve": True}, id=3)
+    ok = _rpc(
+        harness, "resolve", {"approval_id": adm["result"]["approval_id"], "approve": True}, id=3
+    )
     assert ok["result"]["allowed"] is True
     # The grant covers the approved call only — a different high-risk call
     # of the same tool must ask again.
