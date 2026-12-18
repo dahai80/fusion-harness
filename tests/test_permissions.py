@@ -273,3 +273,48 @@ def test_funnel_parallel_path_can_confirm_false_denies():
     assert not out.allowed
     assert out.blocked_by == "permission"
     assert out.confirmation == {"tier": "always", "risk": 0.0, "confirmation": "deny"}
+
+
+class TestIssue384:
+    def test_path_scope_boundary(self):
+        engine = _engine()
+        engine.add_rule(
+            PermissionRule(action="ask", tool="shell_exec", path_scope=["/tmp/build"]),
+            layer="global",
+        )
+        assert engine.evaluate("shell_exec", {"path": "/tmp/build"}).decision == "ask"
+        assert engine.evaluate("shell_exec", {"path": "/tmp/build/x"}).decision == "ask"
+        d = engine.evaluate("shell_exec", {"path": "/tmp/build2"})
+        assert d.decision != "ask" or d.rule_source != "rule:ask:global", (
+            "no prefix-extension over-match"
+        )
+
+    def test_path_scope_never_matches_pathless_args(self):
+        engine = _engine(mode=PermissionMode.DEFAULT)
+        engine.add_rule(
+            PermissionRule(action="ask", tool="shell_exec", path_scope=["/home/user/project"]),
+            layer="global",
+        )
+        d = engine.evaluate("shell_exec", {"cmd": "reboot now"})
+        assert d.rule_source != "rule:ask:global", "pathless args skip the path-scoped rule"
+
+    def test_file_rules_action_case_normalized(self, tmp_path):
+        import json as _json
+
+        rules_file = tmp_path / "perm.json"
+        rules_file.write_text(
+            _json.dumps({"rules": [{"action": "DENY", "tool": "dangerous_tool"}]})
+        )
+        engine = _engine(mode=PermissionMode.APPROVED)
+        engine.load_file_rules(str(rules_file))
+        decision = engine.evaluate("dangerous_tool", {})
+        assert decision.decision == "deny", "deny intent survives file load, not inert"
+
+    def test_file_rules_unknown_action_skipped(self, tmp_path):
+        import json as _json
+
+        rules_file = tmp_path / "perm.json"
+        rules_file.write_text(_json.dumps({"rules": [{"action": "BLOCK", "tool": "t"}]}))
+        engine = _engine()
+        count = engine.load_file_rules(str(rules_file))
+        assert count == 0, "unknown action skipped loudly, not loaded inert"

@@ -54,6 +54,10 @@ class PostLlmEvent:
     abort: bool = False
     error: str = ""
     trace_context: Dict[str, str] = field(default_factory=dict)
+    # Issue #383: explicit split so the ledger can record real tokens_in /
+    # tokens_out instead of deriving dead columns from bundled counts.
+    prompt_total: int = 0
+    completion_tokens: int = 0
 
     def to_payload(self) -> Dict[str, Any]:
         return asdict(self)
@@ -70,10 +74,14 @@ def build_post_llm_event(
     abort: bool = False,
     error: str = "",
     trace_context: Optional[Dict[str, str]] = None,
+    prompt_total: int = 0,
+    completion_tokens: int = 0,
 ) -> PostLlmEvent:
     if not request_id or not provider or not model:
         raise PostLlmPushError("request_id, provider, model are required")
     if metered_tokens < 0 or raw_tokens < 0 or cached_tokens < 0:
+        raise PostLlmPushError("token counts must be >= 0")
+    if prompt_total < 0 or completion_tokens < 0:
         raise PostLlmPushError("token counts must be >= 0")
     if generation_duration_ms < 0:
         raise PostLlmPushError("generation_duration_ms must be >= 0")
@@ -88,6 +96,8 @@ def build_post_llm_event(
         abort=abort,
         error=error or "",
         trace_context=dict(trace_context or {}),
+        prompt_total=prompt_total,
+        completion_tokens=completion_tokens,
     )
 
 

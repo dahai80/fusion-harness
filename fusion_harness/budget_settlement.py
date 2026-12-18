@@ -160,6 +160,8 @@ class TaskBudgetLedger:
         request_id: str,
         usage: Dict[str, Any],
         status: str = "settled",
+        attempt_id: str = "",
+        turn_id: str = "",
     ) -> Optional[Dict[str, Any]]:
         """Charge real usage (E) and release the reservation difference.
         Idempotent on request_id. Failed attempts are billed with their
@@ -186,7 +188,10 @@ class TaskBudgetLedger:
             "work_item_id": self.work_item_id,
             "status": status,
             "request_id": request_id,
+            "attempt_id": attempt_id,
+            "turn_id": turn_id,
             "metrics": metrics,
+            "usage": dict(usage),
             "entry_role": res.entry_role if res else "",
             "executor_role": res.executor_role if res else "",
         }
@@ -239,25 +244,30 @@ class TurnWasteTracker:
     compaction evidence. Deterministic, per task."""
 
     def __init__(self) -> None:
-        self._error_turns: Dict[str, Dict[str, int]] = {}
+        self._error_turns: Dict[str, Dict[str, set]] = {}
         self._format_failures: Dict[str, set] = {}
         self._compactions: Dict[str, set] = {}
 
     def record_error(self, work_item_id: str, turn_id: str, error_signature: str) -> int:
+        """Count DISTINCT turns per error signature (issue #382): three
+        identical failures inside one turn are one repeated error —
+        cross-turn thresholds judge persistence, not retry storms."""
         turns = self._error_turns.setdefault(work_item_id, {})
         sig = str(error_signature or "")
-        turns[sig] = turns.get(sig, 0) + 1
-        return turns[sig]
+        seen = turns.setdefault(sig, set())
+        seen.add(turn_id)
+        return len(seen)
 
     def repeated_errors(self, work_item_id: str, error_signature: str) -> int:
-        return self._error_turns.get(work_item_id, {}).get(str(error_signature or ""), 0)
+        return len(self._error_turns.get(work_item_id, {}).get(str(error_signature or ""), ()))
 
     def record_format_failure(self, work_item_id: str, turn_id: str, kind: str) -> bool:
         """True when this is the FIRST protocol/format failure for the
-        turn (counted once per turn for waste attribution)."""
+        turn (counted ONCE per turn for waste attribution, regardless of
+        kind — issue #382)."""
         key = "%s:%s" % (work_item_id, turn_id)
         kinds = self._format_failures.setdefault(key, set())
-        first = kind not in kinds
+        first = not kinds
         kinds.add(kind)
         return first
 
@@ -320,8 +330,22 @@ def project_to_settlements(
     """Fold raw call records (with console-side aggregates present) into
     the stage 0 ledger: request_id keying guarantees the parent total
     equals the sum of UNIQUE requests — duplicated console aggregates are
-    idempotent no-ops."""
+    idempotent no-ops. TaskBudgetLedger settlement records (inline
+    `metrics`, no `usage`) are normalized to the settle() shape — the
+    stage-0 total must equal the task ledger's settled compute, not zero
+    (issue #382)."""
     for rec in records:
+        if "usage" not in rec and isinstance(rec.get("metrics"), dict):
+            m = rec["metrics"]
+            rec = {
+                **rec,
+                "usage": {
+                    "prompt_total": m.get("prompt_total", 0),
+                    "prompt_cached": m.get("prompt_cached", 0),
+                    "completion_total": m.get("reasoning", 0) + m.get("visible_output", 0),
+                    "reasoning_tokens": m.get("reasoning", 0),
+                },
+            }
         ledger.settle(rec)
     return ledger.totals()
 

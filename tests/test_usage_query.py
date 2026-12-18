@@ -81,3 +81,51 @@ def test_sqlite_persistence_roundtrip():
     out = ledger2.query(tenant_id="t1")
     assert len(out["rows"]) == 1 and out["total"]["tokens_in"] == 450
     ledger2.close()
+
+
+class TestIssue383:
+    def test_split_event_tokens_in_not_double_subtracted(self):
+        ledger = UsageLedger()
+        event = {
+            "request_id": "r-split",
+            "provider": "mlx",
+            "model": "qwen",
+            "metered_tokens": 40,
+            "raw_tokens": 110,
+            "cached_tokens": 70,
+            "prompt_total": 100,
+            "completion_tokens": 10,
+            "generation_duration_ms": 10,
+            "trace_context": {"work_item_id": "W1", "dispatch_id": "d1"},
+        }
+        assert ledger.record_post_llm(event) is True
+        row = ledger.query()["rows"][0]
+        assert row["tokens_in"] == 30, "uncached input, not metered - cached again"
+        assert row["tokens_in"] >= 0
+        assert row["tokens_out"] == 10, "completion tokens recorded"
+
+    def test_cache_heavy_event_never_negative(self):
+        ledger = UsageLedger()
+        event = {
+            "request_id": "r-neg",
+            "provider": "mlx",
+            "model": "qwen",
+            "metered_tokens": 40,
+            "raw_tokens": 110,
+            "cached_tokens": 70,
+            "generation_duration_ms": 10,
+        }
+        ledger.record_post_llm(event)
+        row = ledger.query()["rows"][0]
+        assert row["tokens_in"] == 0, "legacy derivation clamped at zero"
+
+    def test_memory_not_grown_when_sqlite_attached(self):
+        import tempfile
+
+        path = tempfile.mktemp(suffix=".db")
+        ledger = UsageLedger(path)
+        for i in range(6):
+            ledger.record_post_llm(_event("r-%d" % i, "qwen", 100, 10))
+        assert len(ledger._memory) == 0, "SQLite-backed rows are not duplicated in memory"
+        assert len(ledger.query()["rows"]) == 6
+        ledger.close()

@@ -88,12 +88,23 @@ class UsageLedger:
             if request_id and request_id in self._seen:
                 logger.info("duplicate request_id %s skipped", request_id)
                 return False
+            # Issue #383: the event contract reports metered_tokens as the
+            # UNCACHED billable figure (cached already excluded), so
+            # subtracting cached_tokens again double-counted the discount
+            # and went negative on cache-heavy calls. With the explicit
+            # split, tokens_in = metered - completion; without it, clamp
+            # the legacy derivation at zero.
+            metered = int(payload.get("metered_tokens", 0) or 0)
+            completion = int(payload.get("completion_tokens", 0) or 0)
+            if payload.get("completion_tokens") is not None:
+                tokens_in = max(0, metered - completion)
+            else:
+                tokens_in = max(0, metered - int(payload.get("cached_tokens", 0) or 0))
             row = UsageRow(
                 timestamp=time.time(),
                 model=payload.get("model", ""),
-                tokens_in=int(payload.get("metered_tokens", 0))
-                - int(payload.get("cached_tokens", 0)),
-                tokens_out=0,
+                tokens_in=tokens_in,
+                tokens_out=completion,
                 cost_usd=cost_usd,
                 source=payload.get("provider", ""),
                 trace_id=trace.get("dispatch_id", "") or request_id,
@@ -102,7 +113,11 @@ class UsageLedger:
                 raw_tokens=int(payload.get("raw_tokens", 0)),
                 cached_tokens=int(payload.get("cached_tokens", 0)),
             )
-            self._memory.append(row)
+            # Issue #383: with SQLite attached, _rows() reads only the DB —
+            # appending to _memory too grows it unbounded for the process
+            # lifetime and is never read.
+            if self.conn is None:
+                self._memory.append(row)
             if request_id:
                 self._seen.add(request_id)
             if self.conn is not None:

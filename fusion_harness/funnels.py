@@ -1138,6 +1138,8 @@ class LLMFunnel:
                     generation_duration_ms=0,
                     abort=finish_reason == "aborted",
                     error="parse_error" if parse_error else "",
+                    prompt_total=prompt_total,
+                    completion_tokens=completion_total,
                     trace_context={
                         "work_item_id": str(getattr(ctx, "graph_id", "") or ""),
                         "dispatch_id": str(getattr(ctx, "dispatch_id", "") or ""),
