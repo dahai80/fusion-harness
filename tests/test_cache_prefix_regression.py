@@ -77,3 +77,73 @@ def test_empty_session_is_neutral():
     report = prefix_regression_report([], TOOLS, [])
     assert report["unstable_turns"] == []
     assert sorted(report["unused_tool_defs"]) == sorted(t["name"] for t in TOOLS)
+
+
+def test_openai_function_shape_mutation_is_flagged():
+    openai_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "grep",
+                "parameters": {"type": "object", "properties": {"pattern": {"type": "string"}}},
+            },
+        },
+    ]
+    session = _append_only_session()
+    session[0]["tools"] = openai_tools
+    session[1]["tools"] = openai_tools
+    session[2]["tools"] = [
+        openai_tools[0],
+        {
+            "type": "function",
+            "function": {
+                "name": "grep",
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            },
+        },
+    ]
+    report = prefix_regression_report(session, openai_tools, ["read_file"])
+    assert 2 in report["unstable_turns"], report
+
+
+def test_mcp_input_schema_shape_mutation_is_flagged():
+    mcp_tools = [
+        {
+            "name": "read_file",
+            "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}},
+        },
+        {
+            "name": "grep",
+            "inputSchema": {"type": "object", "properties": {"pattern": {"type": "string"}}},
+        },
+    ]
+    session = _append_only_session()
+    session[0]["tools"] = mcp_tools
+    session[1]["tools"] = mcp_tools
+    session[2]["tools"] = [
+        mcp_tools[0],
+        {
+            "name": "grep",
+            "inputSchema": {"type": "object", "properties": {"q": {"type": "string"}}},
+        },
+    ]
+    report = prefix_regression_report(session, mcp_tools, ["read_file"])
+    assert 2 in report["unstable_turns"], report
+
+
+def test_provider_shapes_stable_session_passes():
+    openai_tools = [
+        {"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}},
+    ]
+    session = _append_only_session()
+    for turn in session:
+        turn["tools"] = openai_tools
+    report = prefix_regression_report(session, openai_tools, ["read_file"])
+    assert report["unstable_turns"] == [], report["unstable_reasons"]
