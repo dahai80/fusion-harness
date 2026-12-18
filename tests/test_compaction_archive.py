@@ -144,3 +144,57 @@ class TestZeroModelCalls:
         ).read()
         for banned in ("llm_gateway", "MLXClient", "mlx_client", ".chat(", "compactor"):
             assert banned not in src
+
+
+class TestArchiveCorruptionAndIsolation:
+    def test_corrupt_first_line_does_not_shift_indexes_issue_363(self, tmp_path):
+        path = str(tmp_path / "arc.jsonl")
+        arch = CompactionArchive(path)
+        arch.append([{"role": "user", "content": "S1"}])
+        arch.append([{"role": "user", "content": "S2"}])
+        arch.append([{"role": "user", "content": "S3"}])
+        lines = open(path, encoding="utf-8").read().splitlines()
+        lines[0] = "{corrupt"
+        open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+        reloaded = CompactionArchive(path)
+        with pytest.raises(DanglingLinkError):
+            reloaded.resolve("archive://span-0")
+        assert reloaded.resolve("archive://span-1")[0]["content"] == "S2"
+        assert reloaded.resolve("archive://span-2")[0]["content"] == "S3"
+
+    def test_corrupt_middle_line_dangles_later_link_loudly_issue_363(self, tmp_path):
+        path = str(tmp_path / "arc.jsonl")
+        arch = CompactionArchive(path)
+        arch.append([{"role": "user", "content": "S1"}])
+        arch.append([{"role": "user", "content": "S2"}])
+        arch.append([{"role": "user", "content": "S3"}])
+        lines = open(path, encoding="utf-8").read().splitlines()
+        lines[1] = "{corrupt"
+        open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+        reloaded = CompactionArchive(path)
+        with pytest.raises(DanglingLinkError):
+            reloaded.resolve("archive://span-1")
+        assert reloaded.resolve("archive://span-0")[0]["content"] == "S1"
+        assert reloaded.resolve("archive://span-2")[0]["content"] == "S3"
+
+    def test_failed_append_keeps_memory_aligned_with_file_issue_363(self, tmp_path):
+        path = str(tmp_path / "arc.jsonl")
+        arch = CompactionArchive(path)
+        arch.append([{"role": "user", "content": "A"}])
+        arch.append([{"role": "user", "content": "B"}])
+        os.chmod(path, 0o444)
+        with pytest.raises(OSError):
+            arch.append([{"role": "user", "content": "C"}])
+        assert len(arch) == 2, "failed write must not leave span in memory"
+        os.chmod(path, 0o644)
+        (link,) = arch.append([{"role": "user", "content": "D"}])
+        assert link == "archive://span-2"
+        reloaded = CompactionArchive(path)
+        assert reloaded.resolve("archive://span-2")[0]["content"] == "D"
+
+    def test_resolve_returns_isolated_copy_issue_363(self, tmp_path):
+        arch = CompactionArchive(str(tmp_path / "arc.jsonl"))
+        arch.append([{"role": "user", "content": "orig"}])
+        resolved = arch.resolve("archive://span-0")
+        resolved[0]["content"] = "MUTATED"
+        assert arch.resolve("archive://span-0")[0]["content"] == "orig"
