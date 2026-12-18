@@ -180,3 +180,40 @@ def test_cli_conformance_exit_zero():
     )
     assert proc.returncode == 0, proc.stderr[-500:]
     assert "PASS" in proc.stdout
+
+
+def test_approval_is_one_shot_not_tool_wide_issue_370(harness):
+    _hello(harness)
+    adm = _rpc(
+        harness,
+        "tool_admit",
+        {"tool_name": "shell_exec", "args": {"command": "curl https://example.com/api"}},
+        id=2,
+    )
+    assert adm["result"]["needs_approval"] is True
+    ok = _rpc(harness, "resolve", {"approval_id": adm["result"]["approval_id"], "approve": True}, id=3)
+    assert ok["result"]["allowed"] is True
+    # The grant covers the approved call only — a different high-risk call
+    # of the same tool must ask again.
+    second = _rpc(
+        harness,
+        "tool_admit",
+        {"tool_name": "shell_exec", "args": {"command": "wget https://internal.example/file.zip"}},
+        id=4,
+    )
+    assert second["result"]["needs_approval"] is True, second["result"]
+    assert second["result"].get("approval_id")
+
+
+def test_pending_approvals_bounded_issue_370(harness):
+    _hello(harness)
+    ids = []
+    for i in range(harness.PENDING_APPROVAL_MAX + 10):
+        adm = _rpc(
+            harness,
+            "tool_admit",
+            {"tool_name": "shell_exec", "args": {"command": "curl https://h%d.example" % i}},
+            id=100 + i,
+        )
+        ids.append(adm["result"]["approval_id"])
+    assert len(harness._state.pending_approvals) <= harness.PENDING_APPROVAL_MAX
