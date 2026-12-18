@@ -50,8 +50,26 @@ class GateRpcError(Exception):
     pass
 
 
-def _parse_scalar(value: str, line_no: int) -> Any:
+def _strip_inline_comment(value: str) -> str:
+    """Drop a trailing ' #' comment from a scalar (issue #377), keeping
+    '#' characters inside quoted strings intact."""
     value = value.strip()
+    if value.startswith(("'", '"')):
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end != -1:
+            rest = value[end + 1 :]
+            if rest.strip().startswith("#"):
+                return value[: end + 1]
+        return value
+    for i in range(len(value) - 1):
+        if value[i] in (" ", "\t") and value[i + 1] == "#":
+            return value[:i].rstrip()
+    return value
+
+
+def _parse_scalar(value: str, line_no: int) -> Any:
+    value = _strip_inline_comment(value)
     if not value or value.startswith("#"):
         return ""
     if value.startswith(("'", '"')) and value.endswith(("'", '"')):
@@ -104,6 +122,10 @@ def load_yaml_policy(path: str) -> Dict[str, Any]:
         if not isinstance(parent, dict):
             raise PolicyError("map key inside a list context", line_no)
         value = value.strip()
+        if value.startswith("#"):
+            value = ""
+        if not value:
+            value = _strip_inline_comment(value)
         if not value:
             # Peek next meaningful line to decide dict vs list.
             next_is_list = False
