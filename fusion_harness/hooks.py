@@ -225,11 +225,25 @@ class HookEngine:
                 aggregated.decision = "block"
                 aggregated.reason = res.reason or aggregated.reason
             if res.additional_context:
-                aggregated.additional_context = res.additional_context
+                # Issue #386: text fields aggregate — last-wins overwrite
+                # dropped every earlier hook's contribution.
+                aggregated.additional_context = (
+                    (aggregated.additional_context + "\n" + res.additional_context)
+                    if aggregated.additional_context
+                    else res.additional_context
+                )
             if res.system_message:
-                aggregated.system_message = res.system_message
+                aggregated.system_message = (
+                    (aggregated.system_message + "\n" + res.system_message)
+                    if aggregated.system_message
+                    else res.system_message
+                )
             if res.updated_input:
-                aggregated.updated_input = res.updated_input
+                aggregated.updated_input = (
+                    (aggregated.updated_input + "\n" + res.updated_input)
+                    if aggregated.updated_input
+                    else res.updated_input
+                )
         logger.info(
             "hook fired event=%s matched=%d decision=%s continue=%s",
             event,
@@ -280,6 +294,14 @@ class HookEngine:
         try:
             stdout, _ = await asyncio.wait_for(proc.communicate(stdin_data), timeout=hook.timeout)
         except TimeoutError:
+            # Issue #386: wait_for cancelled the communicate() coroutine but
+            # left the child process running — every timed-out command hook
+            # leaked an orphan. Kill it before returning.
+            try:
+                proc.kill()
+                await proc.wait()
+            except ProcessLookupError:
+                pass
             logger.warning(
                 "hook command timed out cmd=%s event=%s fail_closed=%s",
                 hook.command,

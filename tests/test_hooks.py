@@ -115,3 +115,49 @@ def test_list_hooks_reports_registered():
     engine.register(_callback_hook(event="SESSION_START"))
     entries = engine.list_hooks()
     assert any(e["event"] == "SESSION_START" for e in entries)
+
+
+class TestIssue386:
+    @pytest.mark.asyncio
+    async def test_timeout_kills_child_process(self):
+
+        engine = HookEngine(auto_register_decorators=False)
+        hook = HookConfig(
+            event="SESSION_START",
+            matcher="*",
+            type="command",
+            command="sleep 15",
+            timeout=0.3,
+        )
+        engine.register(hook)
+        before = _sleep_proc_count()
+        await engine.fire("SESSION_START", {})
+        import time as _time
+
+        _time.sleep(0.2)
+        after = _sleep_proc_count()
+        assert after <= before, "timed-out command hook must not leak the child"
+
+    @pytest.mark.asyncio
+    async def test_text_fields_aggregate_not_overwrite(self):
+        engine = HookEngine(auto_register_decorators=False)
+        engine.register(
+            _callback_hook(
+                fn=lambda p: HookResult(additional_context="ctx-1", system_message="sys-1")
+            )
+        )
+        engine.register(
+            _callback_hook(
+                fn=lambda p: HookResult(additional_context="ctx-2", system_message="sys-2")
+            )
+        )
+        out = await engine.fire("POST_TOOL_USE", {})
+        assert "ctx-1" in out.additional_context and "ctx-2" in out.additional_context
+        assert "sys-1" in out.system_message and "sys-2" in out.system_message
+
+
+def _sleep_proc_count():
+    import subprocess
+
+    out = subprocess.run(["pgrep", "-f", "sleep 15"], capture_output=True, text=True)
+    return len([ln for ln in out.stdout.splitlines() if ln.strip()])
