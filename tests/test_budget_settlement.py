@@ -153,3 +153,54 @@ def test_policy_decision_order_record_only():
     # Records never enforce in stage 1b.
     rec = propose_policy_transition(0.99)
     assert rec["enforced"] is False and rec["stage"] == "1b-record-only"
+
+
+class TestIssue382:
+    def test_project_task_ledger_settlements_keeps_compute(self):
+        ledger = TaskBudgetLedger(
+            tenant="acme", work_item_id="W1", balance_max_compute_tokens=100000
+        )
+        ledger.reserve(700, 300, request_id="r1")
+        ledger.settle("r1", {"prompt_total": 600, "prompt_cached": 0, "completion_total": 100})
+        assert ledger.spent() == 700
+        sink = SettlementLedger()
+        totals = project_to_settlements(sink, ledger.settlements)
+        assert totals["acme"]["effective_compute"] == 700, (
+            "stage-0 total equals the task ledger's settled compute"
+        )
+        settlement = sink.settlements()[0]
+        assert settlement["metrics"]["effective_compute"] == 700
+
+    def test_project_carries_attempt_and_turn_ids(self):
+        ledger = TaskBudgetLedger(
+            tenant="acme", work_item_id="W1", balance_max_compute_tokens=100000
+        )
+        ledger.reserve(70, 30, request_id="r1")
+        ledger.settle(
+            "r1",
+            {"prompt_total": 60, "prompt_cached": 0, "completion_total": 10},
+            attempt_id="a1",
+            turn_id="t1",
+        )
+        sink = SettlementLedger()
+        project_to_settlements(sink, ledger.settlements)
+        assert sink.settlements()[0]["key"]["attempt_id"] == "a1"
+        assert sink.settlements()[0]["key"]["turn_id"] == "t1"
+
+    def test_same_turn_errors_do_not_circuit_break(self):
+        tracker = TurnWasteTracker()
+        for _ in range(3):
+            count = tracker.record_error("W1", "turn-1", "timeout")
+        assert count == 1, "3 identical failures in ONE turn = 1 repeated error"
+        tracker.record_error("W1", "turn-2", "timeout")
+        assert tracker.repeated_errors("W1", "timeout") == 2
+        rec = propose_policy_transition(0.0, repeated_error_count=count, has_effective_diff=False)
+        assert rec is None or rec["policy_transition"] != "CIRCUIT_BREAK"
+
+    def test_format_failure_true_once_per_turn_any_kind(self):
+        tracker = TurnWasteTracker()
+        assert tracker.record_format_failure("W1", "turn-1", "protocol") is True
+        assert tracker.record_format_failure("W1", "turn-1", "format") is False, (
+            "counted ONCE per turn regardless of kind"
+        )
+        assert tracker.record_format_failure("W1", "turn-2", "protocol") is True
