@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.66.0
+version: 0.67.0
 updated: 2026-12-18
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,17 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.67.0 (2026-12-18)
+
+### Fixed
+
+- Audit hardening batch (PR #379, one commit per issue):
+  - Sidecar (#370): the approval grant is one-shot — the `tier=never` override is popped right after the approved call's re-admission, so one approved curl no longer auto-allows every later call of the tool. Pending approvals expire (1h) and are capped (128); `_reset` logs dropped approvals.
+  - Outbox (#369): `settle()` is fenced on the claim lease — `claim_next` hands out a fence token and settle writes only rows still `in_flight` under that lease, so a straggler can no longer resurrect RETIRED effects or mark DONE a row another worker holds.
+  - Experience (#367): `reset_segment()` clears repeat-failure and edit-spiral evidence, so the first post-redirect call (even a clean one) no longer escalates to human notice; `ToolPruner.restore()` docstring honest; memory_link quarantine block de-duplicated.
+  - Evolution memory (#365): `change_id` derives from the max parsed numeric suffix — no collision after a schema-invalid record is skipped on load; whitespace-only outcome entries rejected.
+  - Memory consolidation (#364): the supersede path tombstones the old key; the retroactive k=3 bound is per call; detail-extended duplicates defer to containment instead of the destructive supersede path.
 
 ## 0.66.0 (2026-12-18)
 
