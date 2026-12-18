@@ -95,3 +95,39 @@ def test_host_boundary_no_provider_calls():
 def test_cost_constants_sane():
     assert WARM_RATE < COLD_PREFILL_RATE
     assert WARM_MARGIN >= 1.0
+
+
+def test_dying_ttl_prefix_skips_issue_358():
+    # Repro from issue #358: 95% reuse with 1s TTL left — the warmed cache
+    # expires before the next request, so the ping is pure cost.
+    gate = _gate()
+    decision = gate.decide(
+        PrefixTelemetry("dying-prefix", 4096, reuse_rate=0.95, ttl_seconds_remaining=1.0)
+    )
+    assert decision.warm is False
+    assert decision.reason == "ttl too short to realize reuse"
+    assert gate.warm_list() == []
+
+
+def test_unknown_ttl_and_healthy_ttl_still_warm():
+    gate = _gate()
+    unknown = gate.decide(PrefixTelemetry("no-ttl", 4096, reuse_rate=0.95))
+    assert unknown.warm is True and unknown.reason == "payback exceeds margin"
+    healthy = _gate().decide(
+        PrefixTelemetry("long-ttl", 4096, reuse_rate=0.95, ttl_seconds_remaining=600.0)
+    )
+    assert healthy.warm is True
+    custom = _gate(min_ttl_sec=0.5).decide(
+        PrefixTelemetry("short-ok", 4096, reuse_rate=0.95, ttl_seconds_remaining=1.0)
+    )
+    assert custom.warm is True
+
+
+def test_warm_list_dedupes_and_latest_decision_wins():
+    gate = _gate()
+    gate.decide(PrefixTelemetry("p", 4000, reuse_rate=0.95))
+    gate.decide(PrefixTelemetry("p", 4000, reuse_rate=0.95))
+    gate.decide(PrefixTelemetry("q", 4000, reuse_rate=0.95))
+    assert gate.warm_list() == ["p", "q"]
+    gate.decide(PrefixTelemetry("p", 4000, reuse_rate=0.01))
+    assert gate.warm_list() == ["q"], "latest decision for p is skip"

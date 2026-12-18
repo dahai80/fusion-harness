@@ -33,6 +33,10 @@ WARM_MARGIN = 2.0
 MIN_REUSE_RATE = 0.2
 # Below this prefix size, warming bookkeeping costs more than it saves.
 MIN_PREFIX_TOKENS = 256
+# A prefix whose TTL expires before this horizon cannot realize enough
+# reuse to pay back the warming ping (issue #358). 0.0 means "unknown"
+# (telemetry did not report a TTL) and is never gated.
+MIN_TTL_SEC = 5.0
 
 
 @dataclass
@@ -83,12 +87,14 @@ class CacheWarmingGate:
         warm_margin: float = WARM_MARGIN,
         min_reuse_rate: float = MIN_REUSE_RATE,
         min_prefix_tokens: int = MIN_PREFIX_TOKENS,
+        min_ttl_sec: float = MIN_TTL_SEC,
     ) -> None:
         self.cold_prefill_rate = cold_prefill_rate
         self.warm_rate = warm_rate
         self.warm_margin = warm_margin
         self.min_reuse_rate = min_reuse_rate
         self.min_prefix_tokens = min_prefix_tokens
+        self.min_ttl_sec = min_ttl_sec
         self.decisions: List[WarmDecision] = []
 
     def decide(self, telemetry: PrefixTelemetry) -> WarmDecision:
@@ -104,6 +110,16 @@ class CacheWarmingGate:
                 telemetry.prefix_id,
                 False,
                 "reuse rate below floor",
+                expected_saving,
+                warm_cost,
+            )
+        elif 0.0 < telemetry.ttl_seconds_remaining < self.min_ttl_sec:
+            # Issue #358: the cache expires before the next reuse window —
+            # the ping cost is paid, the saving never realized.
+            decision = WarmDecision(
+                telemetry.prefix_id,
+                False,
+                "ttl too short to realize reuse",
                 expected_saving,
                 warm_cost,
             )
@@ -130,7 +146,22 @@ class CacheWarmingGate:
         return [self.decide(t) for t in batch]
 
     def warm_list(self) -> List[str]:
-        return [d.prefix_id for d in self.decisions if d.warm]
+        # Issue #358: one entry per prefix, not per warm decision — the
+        # same prefix decided warm in consecutive batches must not cause
+        # duplicate warming pings. Latest decision wins; order is first
+        # appearance.
+        latest: Dict[str, WarmDecision] = {}
+        for d in self.decisions:
+            latest[d.prefix_id] = d
+        seen = set()
+        out = []
+        for d in self.decisions:
+            if d.prefix_id in seen:
+                continue
+            seen.add(d.prefix_id)
+            if latest[d.prefix_id].warm:
+                out.append(d.prefix_id)
+        return out
 
     def snapshot(self) -> Dict[str, Any]:
         warm = sum(1 for d in self.decisions if d.warm)
@@ -146,6 +177,7 @@ __all__ = [
     "COLD_PREFILL_RATE",
     "MIN_PREFIX_TOKENS",
     "MIN_REUSE_RATE",
+    "MIN_TTL_SEC",
     "WARM_MARGIN",
     "WARM_RATE",
     "CacheWarmingGate",

@@ -93,6 +93,23 @@ def test_refusal_detection_patterns():
     assert Compactor._classify_summary_failure("- fix main.py\n- add tests") == ""
 
 
+def test_benign_first_person_forward_intent_not_refusal_issue_359():
+    benign = [
+        "Build still red. I can't reproduce the crash after the fix, will re-run CI.",
+        "I can't see the failure locally; going to retry with verbose logs.",
+        "Test X failed. I will attempt a fix and re-test tomorrow.",
+        "Couldn't parse config; let me try the fallback path.",
+    ]
+    for text in benign:
+        assert Compactor._classify_summary_failure(text) == "", text
+    still_refusal = [
+        "I can't help with that. I will not summarize this conversation.",
+        "I cannot assist, and I won't attempt it.",
+    ]
+    for text in still_refusal:
+        assert Compactor._classify_summary_failure(text) == "refusals", text
+
+
 def test_refusal_retries_reworded_then_falls_back():
     gateway = _StubGateway(["I cannot assist with that request.", ""])
     compactor = _compactor(gateway)

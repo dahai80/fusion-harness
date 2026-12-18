@@ -40,13 +40,16 @@ class TestCompactionValidator:
             return True
 
         compactor = Compactor(CompactionConfig(validator=validator), lifecycle_bus=bus)
-        compactor.compact(_msgs(), "warning")
+        out = compactor.compact(_msgs(), "warning")
         assert calls
         event = next(e for e in events if e[0] == "compaction_validated")
         payload = event[1]
         assert payload["ok"] is True
         assert payload["verdict"] == ""
-        assert payload["after_tokens"] <= payload["before_tokens"]
+        # Issue #359: after_tokens is measured after retention + anchor
+        # injection, so it matches the context actually sent. On a tiny
+        # fixture the injected system blocks can exceed the input size.
+        assert payload["after_tokens"] == compactor.estimate_tokens(out)
 
     def test_falsy_verdict_warns_not_gates(self):
         bus, events = _bus()
