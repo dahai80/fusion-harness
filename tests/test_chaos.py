@@ -226,3 +226,65 @@ def test_soak_mix_target_flags_drift():
     assert on_target.mix_within_target() is True
     small = SoakReport(outcomes={DELIVERED: 3})
     assert small.mix_within_target() is True, "below minimum sample: advisory only"
+
+
+def test_fault_coverage_ok_and_failed_records_both_count():
+    scheduled = [
+        FaultAction(kind="kill9", target="gateway", at_sec=0.1),
+        FaultAction(kind="sigstop", target="worker", at_sec=0.3, duration_sec=0.1),
+    ]
+    executed = [
+        {"kind": "kill9", "target": "gateway", "at_sec": 0.1, "ok": True, "detail": ""},
+        {"kind": "sigstop", "target": "worker", "at_sec": 0.3, "ok": False, "error": "boom"},
+    ]
+    assert InvariantChecker().check_fault_coverage(scheduled, executed) == []
+
+
+def test_fault_coverage_detects_unscheduled_miss():
+    scheduled = [
+        FaultAction(kind="kill9", target="gateway", at_sec=0.1),
+        FaultAction(kind="sigstop", target="worker", at_sec=0.3, duration_sec=0.1),
+    ]
+    executed = [{"kind": "kill9", "target": "gateway", "at_sec": 0.1, "ok": True, "detail": ""}]
+    violations = InvariantChecker().check_fault_coverage(scheduled, executed)
+    assert len(violations) == 1
+    assert violations[0].check == "fault_coverage"
+    assert "sigstop" in violations[0].detail and "worker" in violations[0].detail
+
+
+def test_soak_mix_check_flags_drift_and_passes_on_target():
+    checker = InvariantChecker()
+    drifted = {DELIVERED: 30, DELIVERED_DEGRADED: 0, ABORTED: 0}
+    violations = checker.check_soak_mix(drifted)
+    assert len(violations) == 2
+    assert all(v.check == "soak_mix" for v in violations)
+    on_target = {DELIVERED: 80, DELIVERED_DEGRADED: 15, ABORTED: 5}
+    assert checker.check_soak_mix(on_target) == []
+    assert checker.check_soak_mix({DELIVERED: 3}) == [], "below 10 samples: advisory only"
+
+
+def test_orchestrator_enforce_soak_mix_gates_pass():
+    def submit(job_id, payload):
+        return {"state": DELIVERED}
+
+    enforced = ChaosConfig(
+        concurrency=4,
+        max_queue_depth=10,
+        duration_sec=0.4,
+        seed=11,
+        enforce_admission_429=False,
+        enforce_soak_mix=True,
+    )
+    report = ChaosOrchestrator(enforced, submit).run()
+    assert not report.passed
+    assert any(v.check == "soak_mix" for v in report.violations), report.violations
+
+    default = ChaosConfig(
+        concurrency=4,
+        max_queue_depth=10,
+        duration_sec=0.4,
+        seed=11,
+        enforce_admission_429=False,
+    )
+    relaxed = ChaosOrchestrator(default, submit).run()
+    assert relaxed.passed, relaxed.violations

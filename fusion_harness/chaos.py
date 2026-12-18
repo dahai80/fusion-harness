@@ -58,6 +58,7 @@ class ChaosConfig:
     seed: int = 20261216
     tenants: Tuple[str, ...] = ("tenant-a", "tenant-b")
     enforce_admission_429: bool = True
+    enforce_soak_mix: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -193,7 +194,7 @@ class ProcessFaultInjector:
             logger.warning("kill -9 delivered target=%s pid=%d", action.target, pid)
         elif action.kind == "sigstop":
             pid = self.pids[action.target]
-            os.kill(pid, signal.SIGSTOP if action.duration_sec <= 0 else signal.SIGSTOP)
+            os.kill(pid, signal.SIGSTOP)
             if action.duration_sec > 0:
                 threading.Timer(action.duration_sec, self._sigcont, args=(action.target,)).start()
         elif action.kind == "partition":
@@ -325,6 +326,52 @@ class InvariantChecker:
                 detail="pid=%d rss=%.1fMB cap=%dMB" % (pid, rss_mb, self.rss_cap_mb),
             )
         return None
+
+    def check_fault_coverage(
+        self,
+        scheduled: List[FaultAction],
+        executed: List[Dict[str, Any]],
+    ) -> List[InvariantViolation]:
+        """Chaos-dose delivery (issue #354): every scheduled fault must
+        appear in the executed record (ok or recorded failure both count —
+        a recorded failure is evidence; silence is not). Uncovered faults
+        mean the soak proved nothing about that fault class while claiming
+        a green SLA."""
+        out: List[InvariantViolation] = []
+        executed_keys = {
+            (str(rec.get("kind", "")), str(rec.get("target", "")), float(rec.get("at_sec", 0.0)))
+            for rec in executed
+        }
+        for action in scheduled:
+            key = (action.kind, action.target, float(action.at_sec))
+            if key not in executed_keys:
+                out.append(
+                    InvariantViolation(
+                        check="fault_coverage",
+                        detail="scheduled fault not executed: kind=%s target=%s at_sec=%.3f"
+                        % (action.kind, action.target, action.at_sec),
+                    )
+                )
+        return out
+
+    def check_soak_mix(self, outcomes: Dict[str, int]) -> List[InvariantViolation]:
+        """Ch.12 80/15/5 mix as a gated invariant (issue #354): a run that
+        is 100% DELIVERED with no fault pressure passes nothing."""
+        total = sum(outcomes.get(s, 0) for s in SOAK_MIX_TARGET)
+        if total < 10:
+            return []
+        out: List[InvariantViolation] = []
+        for state, target in SOAK_MIX_TARGET.items():
+            share = outcomes.get(state, 0) / total
+            if abs(share - target) > SOAK_MIX_TOLERANCE:
+                out.append(
+                    InvariantViolation(
+                        check="soak_mix",
+                        detail="state=%s share=%.2f target=%.2f tolerance=%.2f"
+                        % (state, share, target, SOAK_MIX_TOLERANCE),
+                    )
+                )
+        return out
 
     def check_fsm(self, transitions: List[Dict[str, Any]]) -> List[InvariantViolation]:
         """Zero state corruption: every recorded edge is in FSM_EDGES."""
@@ -572,11 +619,21 @@ class ChaosOrchestrator:
         report.rejected_429 = stats["rejected_429"]
         if self.fault_injector is not None:
             report.faults_executed = list(self.fault_injector.executed)
+            # Issue #354: dose-delivery reconciliation — a scheduled fault
+            # that never fired (at_sec beyond duration, sleeping injector,
+            # empty schedule) is a violation, not a silent green pass.
+            report.violations.extend(
+                self.checker.check_fault_coverage(
+                    self.fault_injector.actions, report.faults_executed
+                )
+            )
         report.violations.extend(self.checker.check_fsm(self.transitions))
         if self.config.enforce_admission_429:
             report.violations.extend(self.checker.check_admission_fired(stats))
         if self.state_reader is not None:
             report.violations.extend(self.checker.check_tenant_leak(self.state_reader()))
+        if self.config.enforce_soak_mix:
+            report.violations.extend(self.checker.check_soak_mix(report.outcomes))
         report.passed = not report.violations
         if not report.mix_within_target():
             logger.warning("soak mix off target: %s", report.outcomes)
