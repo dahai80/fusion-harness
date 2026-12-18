@@ -92,14 +92,6 @@ class MemoryBridge:
                 metadata["quarantined"] = True
                 metadata["origin"] = "untrusted"
                 metadata["scan_rules"] = report.rule_names()
-            if not report.clean:
-                metadata["quarantined"] = True
-                metadata["origin"] = "untrusted"
-                metadata["scan_rules"] = report.rule_names()
-            if not report.clean:
-                metadata["quarantined"] = True
-                metadata["origin"] = "untrusted"
-                metadata["scan_rules"] = report.rule_names()
             if report.clean and self.consolidator is not None:
                 decision = self.consolidator.consolidate(summary, scope=scope)
                 logger.info(

@@ -53,7 +53,12 @@ def test_spiral_state_reset_segment():
     state.fold("edit", file_edits=("a.py",))
     state.reset_segment()
     assert state.calls_in_segment == 0
-    assert state.edits_per_file["a.py"] == 1
+    # Issue #367: the fresh segment must re-earn its stuck evidence — the
+    # old behavior kept edits_per_file/repeat_failures, so the first
+    # post-redirect call escalated straight to a notice.
+    assert sum(state.edits_per_file.values()) == 0
+    assert not state.files_edited
+    assert not state.repeat_failures
 
 
 # ---------- LoopGuard ----------
@@ -246,3 +251,22 @@ def test_pruner_restore_is_reversible_noop_ledger():
     pruner = ToolPruner(bus=bus)
     pruner.restore("quantum_flux")
     assert [e for e, _ in seen if e == "tool_prune_restored"]
+
+
+def test_guard_clean_call_after_redirect_not_notice_issue_367():
+    guard = LoopGuard(failure_threshold=3)
+    for _ in range(2):
+        guard.evaluate("shell", error_output="connection refused to host x")
+    assert guard.evaluate("shell", error_output="connection refused to host x").action == "redirect"
+    verdict = guard.evaluate("read")
+    assert verdict.action == "pass", verdict.reason
+
+
+def test_restore_is_lifecycle_event_only_issue_367():
+    pruner = ToolPruner()
+    pruner.record_use("s1", "grep")
+    before = {k: dict(v) for k, v in pruner._streaks.items()}
+    pruner.restore("grep")
+    assert {k: dict(v) for k, v in pruner._streaks.items()} == before, (
+        "restore must not touch accounting"
+    )
