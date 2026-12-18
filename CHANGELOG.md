@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.69.0
+version: 0.69.1
 updated: 2026-12-18
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.69.1 (2026-12-18)
+
+### Fixed
+
+- Enforcement (PR #387, issue #385): `EnforcementEngine._compacted_window` had no reset path — after the first WARN_COMPACT proposal the 70-85% utilization band got zero maintenance for the rest of the process, letting a fresh post-compaction window grow toward the 90% hard-evict line unattended. The window now re-arms when utilization drops back below the 70% trigger (evidence compaction ran and a fresh window opened), and `mark_window_boundary()` gives consumers an explicit reset for compaction/degradation completed outside `observe()`.
 
 ## 0.69.0 (2026-12-18)
 
