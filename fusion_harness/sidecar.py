@@ -21,6 +21,7 @@ import json
 import logging
 import subprocess
 import sys
+import time
 import uuid
 from dataclasses import dataclass, field
 
@@ -288,10 +289,36 @@ class Harnessd:
                 run_id=str(p.get("graph_id", "")) or None,
             )
         if outcome.needs_approval:
-            approval_id = uuid.uuid4().hex
-            self._state.pending_approvals[approval_id] = {"params": p}
+            approval_id = self._register_pending(p)
             result["approval_id"] = approval_id
         return {"id": req.get("id"), "result": result}
+
+    # Issue #370: pending approvals are bounded and expire — a host that
+    # crashes between tool_admit and resolve must not leak entries for the
+    # sidecar's lifetime.
+    PENDING_APPROVAL_TTL_SEC = 3600
+    PENDING_APPROVAL_MAX = 128
+
+    def _register_pending(self, params: dict) -> str:
+        pending = self._state.pending_approvals
+        now = time.time()
+        stale = [
+            k
+            for k, v in pending.items()
+            if now - float(v.get("created", now)) > self.PENDING_APPROVAL_TTL_SEC
+        ]
+        for k in stale:
+            pending.pop(k, None)
+            logger.warning("expired stale pending approval id=%s", k)
+        while len(pending) >= self.PENDING_APPROVAL_MAX:
+            oldest = min(pending, key=lambda k: float(pending[k].get("created", 0)))
+            pending.pop(oldest, None)
+            logger.warning(
+                "evicted oldest pending approval id=%s (cap %d)", oldest, self.PENDING_APPROVAL_MAX
+            )
+        approval_id = uuid.uuid4().hex
+        pending[approval_id] = {"params": params, "created": now}
+        return approval_id
 
     async def _resolve(self, req: dict) -> dict:
         p = req.get("params") or {}
@@ -312,26 +339,30 @@ class Harnessd:
                     "reason": "approval denied",
                 },
             }
-        # Kernel-owned approval: grant tier=never for this tool (session
-        # scope), then re-run the FULL admission chain — budget, hooks and
-        # the plan gate still apply on the confirm path.
+        # Kernel-owned approval (issue #370): the human approved ONE call —
+        # the tier=never override is one-shot and popped right after this
+        # admission, so later calls of the same tool re-ask instead of
+        # silently inheriting the grant for the rest of the session. The
+        # FULL admission chain still applies on the confirm path (budget,
+        # hooks, plan gate, content scan).
         self._state.permissions.confirmation_policy.tool_overrides[tool_name] = "never"
-        outcome = await self._state.tool_funnel.admit(
-            _Ctx(params),
-            tool_name=tool_name,
-            args=dict(params.get("args") or {}),
-            category=str(params.get("category", "tool_call")),
-            node_label=str(params.get("node_label", "")),
-            content_repr=str(params.get("content_repr", "")),
-            can_confirm=True,
-        )
+        try:
+            outcome = await self._state.tool_funnel.admit(
+                _Ctx(params),
+                tool_name=tool_name,
+                args=dict(params.get("args") or {}),
+                category=str(params.get("category", "tool_call")),
+                node_label=str(params.get("node_label", "")),
+                content_repr=str(params.get("content_repr", "")),
+                can_confirm=True,
+            )
+        finally:
+            self._state.permissions.confirmation_policy.tool_overrides.pop(tool_name, None)
         result = outcome.to_dict()
         if outcome.allowed:
             result["granted_tool"] = tool_name
         else:
-            # Still denied (content scan / plan gate / budget): revoke the
-            # grant so an approved-but-blocked tool never stays bypassed.
-            self._state.permissions.confirmation_policy.tool_overrides.pop(tool_name, None)
+            # Still denied (content scan / plan gate / budget).
             result["granted_tool"] = ""
         return {"id": req.get("id"), "result": result}
 
@@ -351,6 +382,11 @@ class Harnessd:
     async def _reset(self, req: dict) -> dict:
         p = req.get("params") or {}
         budget = BudgetStub(limit_tokens=int(p.get("limit_tokens", 0)))
+        dropped = len(self._state.pending_approvals)
+        if dropped:
+            # Issue #370: outstanding approval_ids die with the old state —
+            # say so loudly instead of letting hosts guess.
+            logger.warning("sidecar reset drops %d pending approvals", dropped)
         self._state = SidecarState(
             budget=budget,
             permission_mode=str(p.get("mode", "default")),

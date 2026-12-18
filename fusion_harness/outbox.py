@@ -112,6 +112,7 @@ class Effect:
     attempts: int
     available_at: float
     last_error: str | None = None
+    lease_token: float | None = None
 
 
 @dataclass
@@ -291,6 +292,10 @@ class OutboxStore:
             effect = self._row_to_effect(row)
             effect.status = IN_FLIGHT
             effect.attempts = row["attempts"] + 1
+            # Issue #369: the claim hands out a fence token (the lease
+            # expiry); settle() binds on it so a straggler worker cannot
+            # write to a row it no longer owns.
+            effect.lease_token = now + self.lease_seconds
             logger.info(
                 "effect claimed id=%s action=%s run=%s attempts=%d",
                 effect.id,
@@ -310,6 +315,7 @@ class OutboxStore:
         error: str | None = None,
         backoff_seconds: float = 0.0,
         outcome: str | None = None,
+        lease_token: float | None = None,
     ) -> None:
         # Issue #233 tri-state settle. ok=True is the legacy two-state form
         # and means "the effect fn returned normally" — never "the external
@@ -332,21 +338,45 @@ class OutboxStore:
                 f"invalid settle outcome: {outcome!r} (expected one of {SETTLE_OUTCOMES})"
             )
         now = self._clock()
+        # Issue #369: settle is fenced — the row must still be in_flight
+        # (and, when a lease token is supplied, held under THAT lease).
+        # Without the fence a straggler could resurrect a RETIRED row or
+        # mark DONE a row another worker re-claimed and is executing.
+        if lease_token is not None:
+            fence_sql = " AND status = ? AND lease_expires = ?"
+            fence_params: tuple = (IN_FLIGHT, float(lease_token))
+        else:
+            fence_sql = " AND status = ?"
+            fence_params = (IN_FLIGHT,)
         if outcome == OUTCOME_OK:
-            self._conn.execute(
-                "UPDATE outbox SET status = ?, updated_at = ? WHERE id = ?",
-                (DONE, now, effect_id),
+            cur = self._conn.execute(
+                "UPDATE outbox SET status = ?, updated_at = ? WHERE id = ?" + fence_sql,
+                (DONE, now, effect_id, *fence_params),
             )
+            if cur.rowcount == 0:
+                logger.warning(
+                    "settle fenced out id=%s lease_token=%s — row not in_flight under this lease",
+                    effect_id,
+                    lease_token,
+                )
+                return
             logger.info("effect done id=%s", effect_id)
             return
         if outcome == OUTCOME_UNKNOWN and error is None:
             error = "outcome unknown: external effect state not verified"
         available_at = now + max(0.0, backoff_seconds)
-        self._conn.execute(
+        cur = self._conn.execute(
             "UPDATE outbox SET status = ?, available_at = ?, last_error = ?, updated_at = ? "
-            "WHERE id = ?",
-            (PENDING, available_at, error, now, effect_id),
+            "WHERE id = ?" + fence_sql,
+            (PENDING, available_at, error, now, effect_id, *fence_params),
         )
+        if cur.rowcount == 0:
+            logger.warning(
+                "settle fenced out id=%s lease_token=%s — row not in_flight under this lease",
+                effect_id,
+                lease_token,
+            )
+            return
         logger.warning(
             "effect %s id=%s backoff=%.1fs error=%s", outcome, effect_id, backoff_seconds, error
         )

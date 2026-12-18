@@ -88,7 +88,15 @@ class SpiralState:
             self.repeat_failures[signature] += 1
 
     def reset_segment(self) -> None:
+        # Issue #367: a fresh segment must re-earn its stuck evidence —
+        # keeping the old segment's repeat_failures / edit counts made the
+        # FIRST post-redirect call (even a clean one) trip the notice
+        # threshold, degenerating the two-stage design to one redirect
+        # followed by permanent notices.
         self.calls_in_segment = 0
+        self.repeat_failures.clear()
+        self.edits_per_file.clear()
+        self.files_edited.clear()
 
     def is_edit_spiral(self, min_files: int, repeats_per_file: int) -> bool:
         if len(self.files_edited) < min_files:
@@ -321,8 +329,10 @@ class ToolPruner:
         return proposals
 
     def restore(self, tool_name: str) -> None:
-        """Reversible prunes: one command restores a pruned tool's streak
-        accounting (the consumer re-adds it to its tool set)."""
+        """Lifecycle event only (issue #367): the module never applies
+        prunes itself, so streak accounting was never paused and there is
+        nothing to restore — this emits tool_prune_restored for the
+        consumer, which re-adds the tool to its own tool set."""
         logger.info("tool prune restored tool=%s", tool_name)
         self._emit("tool_prune_restored", {"tool": tool_name})
 

@@ -163,3 +163,35 @@ def test_memory_bridge_default_path_unchanged():
     assert ok
     assert any("plain summary text" in i["payload"] for i in sink.items.values())
     assert bridge.consolidator is None
+
+
+def test_supersede_writes_tombstone_to_old_key_issue_364():
+    sink = Sink()
+    sink.store(key="mem1", payload="the api rate limit is 100 requests per minute", metadata={})
+    cons = MemoryConsolidator(sink=sink, source=sink)
+    d = cons.consolidate("the api rate limit is 50 requests per minute")
+    assert d.op == MemoryOp.UPDATE
+    assert sink.items["mem1"]["metadata"].get("tombstoned") is True, sorted(sink.items)
+    assert not is_retrievable(sink.items["mem1"])
+    assert "mem1:superseded" in sink.items
+
+
+def test_retroactive_bound_is_per_call_issue_364():
+    sink = Sink()
+    for i in range(6):
+        sink.store(key="m%d" % i, payload="project beta milestone %d details" % i, metadata={})
+    cons = MemoryConsolidator(sink=sink, source=sink)
+    cons.consolidate("project beta milestone 0 details")
+    first = cons.stats["retroactive"]
+    cons.consolidate("project beta milestone 1 details")
+    second = cons.stats["retroactive"] - first
+    assert first == 3, first
+    assert second <= 3, second
+
+
+def test_detail_extended_duplicate_not_a_contradiction_issue_364():
+    d = decide(
+        "the api rate limit is 100 requests per minute",
+        [nb("mem1", "the api rate limit is 100 requests per minute extra detail 0", score=0.99)],
+    )
+    assert "conflicting value" not in d.reason, d.reason

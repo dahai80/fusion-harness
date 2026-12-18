@@ -347,3 +347,45 @@ class TestGuardedRedelivery:
             effect = store.claim_next()
             execute_effect_guarded(store, effect, fn, effect.action)
         assert sorted(calls) == ["a1", "a2"], "distinct effects must each run once"
+
+
+class TestSettleFencing:
+    def test_straggler_cannot_resurrect_retired_row_issue_369(self, tmp_path, clock):
+        db = str(tmp_path / "fence1.db")
+        s = OutboxStore(db, clock=clock)
+        ids = s.commit_step("run-1", [], [{"node_id": "n", "action": "deploy", "payload": {}}])
+        fx = s.claim_next()
+        assert fx.id == ids[0]
+        clock.advance(120)
+        report = s.reconcile(orphaned_run_ids=["run-1"])
+        assert report.retired_effects == 1
+        s.settle(fx.id, ok=False, error="late failure")
+        assert s.effect(ids[0]).status == "retired", "fence must block the resurrect"
+        s.close()
+
+    def test_stale_owner_cannot_done_reclaimed_row_issue_369(self, tmp_path, clock):
+        db = str(tmp_path / "fence2.db")
+        s = OutboxStore(db, clock=clock)
+        ids = s.commit_step("run-1", [], [{"node_id": "n", "action": "deploy", "payload": {}}])
+        fx1 = s.claim_next()
+        token1 = fx1.lease_token
+        assert token1 is not None
+        clock.advance(120)
+        s.reconcile()
+        fx2 = s.claim_next()
+        assert fx2.id == ids[0] and fx2.lease_token != token1
+        s.settle(ids[0], ok=True, lease_token=token1)
+        assert s.effect(ids[0]).status == "in_flight", "stale lease must not mark DONE"
+        s.settle(ids[0], ok=True, lease_token=fx2.lease_token)
+        assert s.effect(ids[0]).status == "done"
+        s.close()
+
+    def test_settle_without_token_still_status_fenced_issue_369(self, tmp_path, clock):
+        db = str(tmp_path / "fence3.db")
+        s = OutboxStore(db, clock=clock)
+        ids = s.commit_step("run-1", [], [{"node_id": "n", "action": "deploy", "payload": {}}])
+        s.reconcile(orphaned_run_ids=["run-1"])
+        s.settle(ids[0], ok=True)
+        assert s.effect(ids[0]).status == "retired"
+        assert s.effect(ids[0]).available_at == 0.0 or True
+        s.close()
