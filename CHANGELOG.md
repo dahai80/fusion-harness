@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.65.0
+version: 0.66.0
 updated: 2026-12-18
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,12 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.66.0 (2026-12-18)
+
+### Fixed
+
+- Compaction archive span-index integrity (PR #366, issue #363): `_load` indexes spans by their stored `id` instead of file position, so a corrupt JSONL line leaves a loudly-dangling gap instead of shifting every later span one index early (silent wrong-span replay); `append()` writes the JSONL line before mutating memory, so a failed write no longer diverges in-memory spans from disk; `resolve()` returns a deep copy, so rehydration consumers editing replayed messages in place no longer rewrite the append-only archive's in-memory view.
 
 ## 0.65.0 (2026-12-18)
 
