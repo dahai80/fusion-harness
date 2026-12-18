@@ -34,7 +34,28 @@ def test_should_compact_none_below_warning():
 
 def test_should_compact_error_at_saturation():
     compactor = Compactor(_cfg())
-    assert compactor.should_compact(_msgs(40, size=100)) == "error"
+    # Between error_threshold (600) and manual_threshold (900).
+    assert compactor.should_compact(_msgs(28, size=100)) == "error"
+
+
+def test_should_compact_manual_reachable_issue_359():
+    compactor = Compactor(_cfg())
+    # Above manual_threshold (900): the most severe tier must win — the
+    # old error-first ordering made this branch dead code.
+    assert compactor.should_compact(_msgs(40, size=100)) == "manual"
+
+
+def test_compact_level_none_leaves_tool_content_intact_issue_359():
+    compactor = Compactor(_cfg())
+    big = "y" * 5000
+    msgs = [
+        {"role": "user", "content": "run"},
+        {"role": "tool", "content": big},
+        {"role": "assistant", "content": "done"},
+    ]
+    out = compactor.compact(msgs, "none")
+    assert out == msgs
+    assert out[1]["content"] == big
 
 
 def test_estimate_tokens_monotonic():
@@ -129,3 +150,38 @@ def test_retention_list_extract_and_render():
 def test_retention_list_empty():
     rl = RetentionList.from_messages(_msgs(3))
     assert not rl.non_empty()
+
+
+def test_reactive_strip_keeps_tool_call_pairs_issue_359():
+    compactor = Compactor(_cfg())
+    msgs = [
+        {"role": "user", "content": "run both checks"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "out A"},
+        {"role": "tool", "tool_call_id": "c1", "content": "out B"},
+        {"role": "assistant", "content": "both done"},
+    ]
+    out = compactor.reactive_strip(msgs)
+    assistants_with_calls = {c["id"] for m in out if m.get("tool_calls") for c in m["tool_calls"]}
+    for m in out:
+        if m.get("role") == "tool":
+            assert m.get("tool_call_id") in assistants_with_calls, out
+    assert any("[Compacted prior context]" in str(m.get("content")) for m in out)
+
+
+def test_compact_after_tokens_includes_injections_issue_359(caplog):
+    import logging as _logging
+
+    compactor = Compactor(_cfg())
+    msgs = (
+        [{"role": "system", "content": "you are an agent"}]
+        + [{"role": "user", "content": "TODO: finish the login flow"}]
+        + _msgs(20, size=200)
+    )
+    with caplog.at_level(_logging.INFO, logger="fusion_harness.compactor"):
+        out = compactor.compact(msgs, "warning")
+    final_tok = compactor.estimate_tokens(out)
+    logged = [r.getMessage() for r in caplog.records if "compact level=warning" in r.getMessage()]
+    assert logged, caplog.records
+    after_tok = int(logged[-1].split("after_tok=")[1].split()[0])
+    assert after_tok == final_tok

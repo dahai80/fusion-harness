@@ -347,12 +347,16 @@ class Compactor:
 
     def should_compact(self, messages: list[dict]) -> str:
         tokens = self.estimate_tokens(messages)
+        # Issue #359: the manual tier is the most severe (manual_buffer is
+        # the smallest), so it must be checked FIRST — checking error
+        # before it made "manual" unreachable dead code, since any count
+        # reaching manual_threshold had already returned "error".
+        if tokens >= self.config.manual_threshold():
+            return "manual"
         if tokens >= self.config.error_threshold():
             return "error"
         if tokens >= self.config.warning_threshold():
             return "warning"
-        if tokens >= self.config.manual_threshold():
-            return "manual"
         micro_thresh = self.config.micro_threshold()
         if (
             self.config.micro_buffer > 0
@@ -536,10 +540,25 @@ class Compactor:
     def _classify_summary_failure(content: str) -> str:
         if not content:
             return "empties"
-        lowered = content.lower()
-        for pattern in _REFUSAL_PATTERNS:
-            if pattern.search(lowered):
-                return "refusals"
+        # Issue #359: refusal patterns are matched per sentence, and a
+        # sentence carrying forward intent ("I can't reproduce the crash
+        # ... will re-run CI") is honest self-reporting, not a refusal —
+        # flagging it discarded truthful summaries and burned retries.
+        # "will not/never" is excluded so negated forward verbs don't
+        # whitewash a genuine refusal.
+        forward = re.compile(
+            r"\b(?:will (?!not |never )|going to|let me|shall(?! not )|"
+            r"retr(?:y|ies|ying)|re-?run(?:ning)?|re-?test(?:ing)?|"
+            r"(?<!won't )(?<!will not )(?<!not )(?<!never )attempt(?:ing|ed)?|try(?:ing)?)\b"
+        )
+        for sentence in re.split(r"[.!?\n]+", content.lower()):
+            if not sentence:
+                continue
+            if not any(p.search(sentence) for p in _REFUSAL_PATTERNS):
+                continue
+            if forward.search(sentence):
+                continue
+            return "refusals"
         return ""
 
     def failure_rate(self) -> float:
@@ -630,7 +649,11 @@ class Compactor:
                 len(rl.active_tasks),
             )
         before_tokens = self.estimate_tokens(messages)
-        msgs = self._microcompact(list(messages))
+        # Issue #359: level="none" is a true no-op — microcompact ran
+        # unconditionally below, truncating tool messages even when the
+        # caller asked for no compaction (the _clear_old_tool_results gate
+        # two lines down already respected level, contradicting this).
+        msgs = list(messages) if level == "none" else self._microcompact(list(messages))
         if self.config.clear_tool_results and level != "none":
             cleared = self._clear_old_tool_results(msgs)
             if cleared:
@@ -652,13 +675,11 @@ class Compactor:
         # Issue #315: durable memories survive compaction — injected as system
         # segments at the head of the context window (idempotent)
         msgs = self._inject_durable_memories(msgs)
-        after_tokens = self.estimate_tokens(msgs)
         logger.info(
-            "compaction phase=4 drop before_msgs=%d after_msgs=%d before_tok=%d after_tok=%d",
+            "compaction phase=4 drop before_msgs=%d after_msgs=%d before_tok=%d",
             len(messages),
             len(msgs),
             before_tokens,
-            after_tokens,
         )
         if level not in ("none", "micro") and rl.non_empty():
             msgs = self._inject_retention(msgs, rl)
@@ -673,6 +694,10 @@ class Compactor:
                     lead += 1
                 msgs = msgs[:lead] + [{"role": "system", "content": anchor}] + msgs[lead:]
                 logger.info("compaction anchor injected at=%d chars=%d", lead, len(anchor))
+        # Issue #359: measure after retention + anchor injection — measuring
+        # earlier under-reported the context actually sent by the size of
+        # the injected system blocks.
+        after_tokens = self.estimate_tokens(msgs)
         logger.info(
             "compact level=%s before_msgs=%d after_msgs=%d before_tok=%d after_tok=%d",
             level,
@@ -770,11 +795,21 @@ class Compactor:
         if len(rest) <= 2:
             stripped = [self._truncate_tool(m) for m in rest]
         else:
-            keep_tail = rest[-2:]
-            dropped = rest[:-2]
-            summary = self._summarize(dropped)
-            self._persist_summary(summary, len(dropped))
-            stripped = [_tagged_summary(summary)] + [self._truncate_tool(m) for m in keep_tail]
+            # Issue #359: the cut must respect tool-call pairing — extending
+            # the tail over tool results until their assistant(tool_calls)
+            # is inside the kept region, otherwise the orphaned tool
+            # messages are rejected by most providers with a 400.
+            keep = 2
+            while keep < len(rest) and rest[-keep].get("role") == "tool":
+                keep += 1
+            dropped = rest[:-keep]
+            keep_tail = rest[-keep:]
+            if dropped:
+                summary = self._summarize(dropped)
+                self._persist_summary(summary, len(dropped))
+                stripped = [_tagged_summary(summary)] + [self._truncate_tool(m) for m in keep_tail]
+            else:
+                stripped = [self._truncate_tool(m) for m in rest]
         logger.info(
             "reactive_strip before_msgs=%d after_msgs=%d before_tok=%d after_tok=%d",
             len(messages),
