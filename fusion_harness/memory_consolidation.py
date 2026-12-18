@@ -101,6 +101,11 @@ def _contradicts(candidate: str, neighbor_payload: str) -> bool:
         return False
     va = ma.group(2).strip().rstrip(".")
     vb = mb.group(2).strip().rstrip(".")
+    # Issue #364: a detail-extended duplicate ("... 100 requests per
+    # minute extra detail") is a near-dup, not a conflict — route it to
+    # containment, not the destructive supersede path.
+    if containment(va, vb) >= DUP_SIMILARITY:
+        return False
     return va.lower() != vb.lower()
 
 
@@ -212,6 +217,10 @@ class MemoryConsolidator:
                 if decision.reason.startswith("same subject"):
                     meta["tombstoned"] = True
                     meta["superseded_by"] = "%s:superseded" % n.key
+                    # Issue #364: the tombstone must actually be written to
+                    # the OLD key — previously only the superseding entry was
+                    # stored and the stale memory stayed fully retrievable.
+                    self.sink.store(key=n.key, payload=n.payload, metadata=meta)
                     self.sink.store(
                         key=meta["superseded_by"], payload=merged, metadata={"origin": "derived"}
                     )
@@ -253,6 +262,7 @@ class MemoryConsolidator:
     def _retroactive_refresh(self, candidate: str, exclude: str) -> None:
         """A-MEM-style bounded evolution: refresh description/tags of at
         most k=3 live neighbors, one hop, never tombstoned entries."""
+        done = 0
         for n in self.retrieve_neighbors(candidate, limit=MAX_RETROACTIVE + 1):
             if n.key == exclude or n.tombstoned:
                 continue
@@ -263,9 +273,14 @@ class MemoryConsolidator:
             try:
                 self.sink.store(key=n.key, payload=n.payload, metadata=meta)
                 self.stats["retroactive"] += 1
+                done += 1
             except Exception as e:
                 logger.warning("retroactive refresh failed key=%s err=%s", n.key, e)
-            if self.stats["retroactive"] >= MAX_RETROACTIVE:
+            # Issue #364: the k=3 bound is per refresh call — the old check
+            # read the cumulative stats counter, so every candidate after
+            # the first got exactly one refresh before the lifetime total
+            # tripped the break.
+            if done >= MAX_RETROACTIVE:
                 break
 
 
