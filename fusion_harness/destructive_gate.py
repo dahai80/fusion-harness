@@ -15,7 +15,6 @@ This gate pins ownership of destructive-call approval to the host kernel:
   lifecycle telemetry event. Zero model calls, pure stdlib.
 """
 
-import asyncio
 import logging
 import time
 import uuid
@@ -123,9 +122,21 @@ class ApprovalGate:
         self._token_owners: Dict[str, str] = {}
         self._used: Dict[str, str] = {}
         self._final: Dict[str, ApprovalDecision] = {}
-        self._locks: Dict[str, asyncio.Event] = {}
 
     # ---------- classification ----------
+
+    @staticmethod
+    def strip_server_confirm_keys(args: Any) -> Tuple[Any, Tuple[str, ...]]:
+        """Drop tool-server confirmation fields from args (issue #375).
+        They can never substitute for host approval; their presence is
+        self-confirm signal worth logging/telemetry."""
+        if not isinstance(args, dict):
+            return args, ()
+        present = tuple(k for k in SERVER_CONFIRM_KEYS if k in args)
+        if not present:
+            return args, ()
+        cleaned = {k: v for k, v in args.items() if k not in SERVER_CONFIRM_KEYS}
+        return cleaned, present
 
     @staticmethod
     def classify(tool_name: str, args: Any = None) -> Tuple[bool, str]:
@@ -148,8 +159,31 @@ class ApprovalGate:
     ) -> ApprovalDecision:
         """Open the host approval flow for a call. Non-destructive calls
         pass through. Destructive calls are ALWAYS evaluated by the kernel
-        permission engine first; a server-side confirmation field in args
-        is ignored by construction — it can never grant."""
+        permission engine first; server-side confirmation fields in args
+        are stripped before anything downstream sees them — they can
+        never grant (issue #375). A call_id with a finalized decision
+        returns that cached decision instead of opening a new question."""
+        cached = self._final.get(call_id)
+        if cached is not None:
+            return cached
+        args, confirm_keys = self.strip_server_confirm_keys(args)
+        if confirm_keys:
+            logger.warning(
+                "server confirmation fields stripped from args call=%s tool=%s keys=%s",
+                call_id,
+                tool_name,
+                ",".join(confirm_keys),
+            )
+            if self.bus is not None:
+                try:
+                    self.bus.emit(
+                        "approval",
+                        "destructive_server_confirm_stripped",
+                        {"call_id": call_id, "tool_name": tool_name, "keys": list(confirm_keys)},
+                        session_id=session_id,
+                    )
+                except Exception as exc:
+                    logger.warning("approval telemetry emit failed: %s", exc)
         destructive, reason = self.classify(tool_name, args)
         if not destructive:
             decision = ApprovalDecision(
@@ -190,7 +224,6 @@ class ApprovalGate:
             ttl_s=self.ttl_s,
         )
         self._questions[call_id] = question.id
-        self._locks.setdefault(call_id, asyncio.Event())
         logger.info(
             "destructive call pending host approval call=%s tool=%s question=%s",
             call_id,

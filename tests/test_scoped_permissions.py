@@ -132,10 +132,17 @@ class TestScopeMatching:
         assert eng.check("t", "/b/x") == "allow"
         assert eng.check("t", "/c/x") == "allow"  # out of scope, low-risk default
 
-    def test_empty_resource_matches_any_non_star_scope(self):  # cowork: empty params permissive
+    def test_empty_resource_matches_only_star_scope(self):  # issue #376
         eng = _engine()
         eng.grant(ScopedPermission(subject="read_file", scopes=("file:/a",)))
+        # Low-risk default still allows; a narrow grant must not widen.
         assert eng.check("read_file") == "allow"
+        # High-risk: scoped allow rule must NOT match an empty resource —
+        # the guard (or fail-closed queue) has to see the call.
+        eng2 = _engine(level="confirm")
+        eng2.grant(ScopedPermission(subject="shell_exec", scopes=("file:/home/user/project",)))
+        assert eng2.check("shell_exec", "") == "deny"
+        assert eng2.check("shell_exec", "/home/user/project/main.py") == "allow"
 
     def test_subject_mismatch_ignored(self):
         eng = _engine()
@@ -254,3 +261,62 @@ class TestApprovalQueue:
         eng = _engine()
         eng.pending("shell_exec", "", "no store")
         assert len(eng.list_pending()) == 1
+
+
+class TestIssue376:
+    def test_scoped_allow_does_not_bypass_high_risk_guard_on_empty_resource(self):
+        eng = _engine(level="confirm")
+        eng.grant(ScopedPermission(subject="*", scopes=("file:/home/user/project",)))
+        assert eng.check("shell_exec", "") == "deny"
+        assert eng.check("shell_exec", "/etc/passwd") == "deny"
+        assert eng.check("shell_exec", "/home/user/project/main.py") == "allow"
+
+    def test_deny_rule_still_matches_empty_resource_fail_safe(self):
+        eng = _engine(level="bypass")
+        eng.grant(ScopedPermission(subject="shell_exec", scopes=("file:/etc",), allowed=False))
+        assert eng.check("shell_exec", "") == "deny", "deny keeps wildcard-on-empty as fail-safe"
+        assert eng.check("shell_exec", "/etc/hosts") == "deny"
+
+    def test_resolve_deny_exact_not_prefix_extension(self):
+        eng = _engine()
+        aid = eng.pending("custom_tool", "/tmp/build", "test")
+        eng.resolve(aid, False)
+        assert eng.check("custom_tool", "/tmp/build") == "deny"
+        assert eng.check("custom_tool", "/tmp/build2") == "allow"
+        assert eng.check("custom_tool", "/var/log") == "allow"
+
+    def test_resolve_approve_exact_not_prefix_extension(self):
+        eng = _engine()
+        aid = eng.pending("custom_tool", "/tmp/build", "test")
+        eng.resolve(aid, True)
+        assert eng.check("custom_tool", "/tmp/build") == "allow"
+        assert eng.check("custom_tool", "/tmp/build_old") == "allow"  # low-risk default
+        # High-risk: the resolved allow must not widen — /tmp/build_old still
+        # reaches the guard (spy proves rule did not match).
+        eng2 = _engine(level="confirm")
+        seen = []
+
+        def guard(action, resource):
+            seen.append(resource)
+            return "allow"
+
+        eng2.register_guard("*", guard)
+        aid2 = eng2.pending("apply_edit", "/tmp/build", "test")
+        eng2.resolve(aid2, True)
+        assert eng2.check("apply_edit", "/tmp/build") == "allow"
+        assert seen == [], "rule-matched call never reached the guard"
+        assert eng2.check("apply_edit", "/tmp/build_old") == "allow"
+        assert seen == ["/tmp/build_old"], "prefix extension consulted the guard"
+
+    def test_resolve_scope_shaped_resource_keeps_prefix(self):
+        eng = _engine()
+        aid = eng.pending("shell_exec", "command:git ", "test")
+        eng.resolve(aid, True)
+        assert eng.check("shell_exec", "git status") == "allow"
+
+    def test_exact_scope_kind(self):
+        from fusion_harness.scoped_permissions import _scope_match
+
+        assert _scope_match("exact:/tmp/build", "/tmp/build") is True
+        assert _scope_match("exact:/tmp/build", "/tmp/build2") is False
+        assert _scope_match("exact:/tmp/build", "") is False

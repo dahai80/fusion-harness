@@ -131,6 +131,11 @@ class HumanGate:
         self._lock = threading.Lock()
         self._questions: Dict[str, HumanQuestion] = {}
         self._events: Dict[str, asyncio.Event] = {}
+        # Issue #374: the loop that a waiter parked on, recorded at wait()
+        # time. reply()/cancel()/resolve() may run on any thread (RPC
+        # handler), so wakeup must go through call_soon_threadsafe — a bare
+        # asyncio.Event.set() from a foreign thread is not thread-safe.
+        self._wait_loops: Dict[str, asyncio.AbstractEventLoop] = {}
         self._path = os.path.join(state_dir, "human_gate_queue.json")
         os.makedirs(state_dir, exist_ok=True)
         self._load()
@@ -152,7 +157,24 @@ class HumanGate:
                 self._questions[q.id] = q
             logger.info("human gate queue restored count=%d", len(self._questions))
         except (OSError, ValueError) as exc:
-            logger.error("human gate queue load failed: %s — starting empty", exc)
+            # Issue #374: never let a later _persist() atomically replace the
+            # unreadable queue file with partial state — move it aside first
+            # so the pre-corruption bytes stay recoverable on disk.
+            backup = "%s.corrupt-%d" % (self._path, int(self._clock() * 1000))
+            try:
+                os.replace(self._path, backup)
+                logger.error(
+                    "human gate queue load failed: %s — corrupt file backed up to %s, starting empty",
+                    exc,
+                    backup,
+                )
+            except OSError as backup_exc:
+                logger.error(
+                    "human gate queue load failed: %s — backup to %s also failed: %s",
+                    exc,
+                    backup,
+                    backup_exc,
+                )
 
     def _persist(self) -> None:
         tmp = self._path + ".tmp"
@@ -225,6 +247,7 @@ class HumanGate:
             if q.status == "expired":
                 return None
             event = self._events.setdefault(question_id, asyncio.Event())
+            self._wait_loops[question_id] = asyncio.get_running_loop()
         try:
             await asyncio.wait_for(event.wait(), timeout)
         except asyncio.TimeoutError:
@@ -234,6 +257,19 @@ class HumanGate:
             return q.reply if q.status == "answered" else None
 
     # ---------- replying ----------
+
+    def _wake(self, question_id: str, event: asyncio.Event) -> None:
+        """Wake a parked waiter from possibly-foreign threads (issue #374).
+        If a waiter registered its loop, schedule the set on that loop;
+        otherwise a direct set() is safe (no waiters yet)."""
+        loop = self._wait_loops.get(question_id)
+        if loop is not None and loop.is_running():
+            try:
+                loop.call_soon_threadsafe(event.set)
+                return
+            except RuntimeError as exc:
+                logger.warning("thread-safe wakeup failed for %s: %s", question_id, exc)
+        event.set()
 
     def reply(self, question_id: str, answer: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
@@ -251,7 +287,7 @@ class HumanGate:
             self._checkpoint_question(q, "answered", reply=validated)
             event = self._events.get(question_id)
         if event is not None:
-            event.set()
+            self._wake(question_id, event)
         self._emit(
             "human_gate.reply",
             {"id": question_id, "session": q.session_id, "status": "answered"},
@@ -270,7 +306,7 @@ class HumanGate:
             self._checkpoint_question(q, "cancelled")
             event = self._events.get(question_id)
         if event is not None:
-            event.set()
+            self._wake(question_id, event)
         self._emit(
             "human_gate.reply",
             {"id": question_id, "session": q.session_id, "status": "cancelled"},
@@ -304,7 +340,7 @@ class HumanGate:
             self._checkpoint_question(q, "answered", reply=validated)
             event = self._events.get(question_id)
         if event is not None:
-            event.set()
+            self._wake(question_id, event)
         self._emit(
             "human_gate.reply",
             {"id": question_id, "session": q.session_id, "status": "answered"},

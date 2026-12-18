@@ -4,6 +4,8 @@ validation, block/continue policies, session routing, restart survival."""
 import asyncio
 import json
 import os
+import threading
+import time
 
 import pytest
 
@@ -248,3 +250,59 @@ class TestZeroModelCalls:
         ).read()
         for banned in ("llm_gateway", "MLXClient", "mlx_client", ".chat(", "compactor"):
             assert banned not in src
+
+
+class TestForeignThreadWakeupIssue374:
+    def test_resolve_from_foreign_thread_wakes_waiter(self, tmp_path):
+        gate = HumanGate(str(tmp_path))
+        q = gate.ask("s1", "Deploy now?")
+        result = {}
+
+        async def waiter():
+            result["reply"] = await gate.wait(q.id, timeout=5.0)
+
+        loop = asyncio.new_event_loop()
+        t = threading.Thread(target=loop.run_until_complete, args=(waiter(),))
+        t.start()
+        time.sleep(0.2)
+        out = gate.resolve(q.id, {"approved": True})
+        t.join(timeout=5.0)
+        loop.close()
+        assert out["resolved"] is True
+        assert not t.is_alive(), "waiter woke after foreign-thread resolve"
+        assert result["reply"] == {"approved": True}
+
+    def test_reply_from_foreign_thread_wakes_waiter(self, tmp_path):
+        gate = HumanGate(str(tmp_path))
+        q = gate.ask("s1", "Deploy now?")
+        result = {}
+
+        async def waiter():
+            result["reply"] = await gate.wait(q.id, timeout=5.0)
+
+        loop = asyncio.new_event_loop()
+        t = threading.Thread(target=loop.run_until_complete, args=(waiter(),))
+        t.start()
+        time.sleep(0.2)
+        gate.reply(q.id, {"approved": False, "note": "no"})
+        t.join(timeout=5.0)
+        loop.close()
+        assert not t.is_alive(), "waiter woke after foreign-thread reply"
+        assert result["reply"] == {"approved": False, "note": "no"}
+
+
+class TestCorruptQueueBackupIssue374:
+    def test_corrupt_queue_backed_up_before_persist(self, tmp_path):
+        path = os.path.join(str(tmp_path), "human_gate_queue.json")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write('{"pending": [')
+        gate = HumanGate(str(tmp_path))
+        backups = [f for f in os.listdir(str(tmp_path)) if ".corrupt-" in f]
+        assert len(backups) == 1, "corrupt queue file backed up on failed load"
+        with open(os.path.join(str(tmp_path), backups[0]), encoding="utf-8") as fh:
+            assert fh.read() == '{"pending": ['
+        # A subsequent persist replaces the (moved-aside) queue file without
+        # touching the backup.
+        gate.ask("s1", "new question")
+        assert len([f for f in os.listdir(str(tmp_path)) if ".corrupt-" in f]) == 1
+        assert gate.list_questions()[0].question == "new question"

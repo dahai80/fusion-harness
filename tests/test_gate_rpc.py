@@ -168,3 +168,42 @@ def test_policy_reload_picks_up_new_threshold():
     assert policy2.pre_llm_verdict(150, 100, 0.0) == "pass", (
         "reloaded threshold applies immediately"
     )
+
+
+def test_yaml_inline_comments_stripped_issue_377():
+    text = (
+        "pre_llm:\n"
+        "  max_budget_tokens: 400000  # hard cap\n"
+        "tool_admit:\n"
+        "  default: deny  # fail closed\n"
+        "  allow:\n"
+        "    - read_file  # safe\n"
+        "    - grep_files\n"
+    )
+    path = tempfile.mktemp(suffix=".yaml")
+    with open(path, "w") as fh:
+        fh.write(text)
+    policy = HarnessPolicy.load(path)
+    assert policy.pre_llm["max_budget_tokens"] == 400000, "numeric field parses, not a string"
+    assert policy.tool_admit["default"] == "deny"
+    assert policy.tool_admit["allow"] == ["read_file", "grep_files"]
+    assert policy.tool_admit_verdict("read_file") == "pass"
+    assert policy.tool_admit_verdict("grep_files") == "pass"
+
+
+def test_yaml_quoted_hash_preserved_issue_377():
+    text = 'pre_llm:\n  note: "keep # this"  # real comment\n'
+    path = tempfile.mktemp(suffix=".yaml")
+    with open(path, "w") as fh:
+        fh.write(text)
+    data = load_yaml_policy(path)
+    assert data["pre_llm"]["note"] == "keep # this"
+
+
+def test_yaml_key_line_inline_comment_issue_377():
+    text = "tool_admit:  # comment on the key line\n  default: deny\n"
+    path = tempfile.mktemp(suffix=".yaml")
+    with open(path, "w") as fh:
+        fh.write(text)
+    data = load_yaml_policy(path)
+    assert data["tool_admit"] == {"default": "deny"}

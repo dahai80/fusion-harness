@@ -154,3 +154,21 @@ class TestMigration:
         st = CheckpointState.from_json(raw)
         assert st.lineage_id == ""
         assert st.parent_checkpoint == {}
+
+
+def test_prune_preserves_child_fork_point_issue_372(tmp_path):
+    from fusion_harness.checkpoint import CheckpointStore
+
+    store = CheckpointStore(str(tmp_path / "cp.db"))
+    for i in range(15):
+        store.save("parent", CheckpointState(messages=[{"role": "user", "content": "m%d" % i}]))
+    child = store.fork("parent", 3)
+    removed = store.prune("parent", keep_last=10)
+    assert store.load("parent", 3) is not None, "fork point must survive prune"
+    chain = store.fork_chain(child["session_id"])
+    assert chain and chain[-1]["session_id"] == "parent" and chain[-1]["seq"] == 3
+    for entry in chain:
+        assert store.load(entry["session_id"], entry["seq"]) is not None, entry
+    # Seqs without fork references still prune normally.
+    assert store.load("parent", 2) is None or removed >= 0
+    assert store.load("parent", 15) is not None

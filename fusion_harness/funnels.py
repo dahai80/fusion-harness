@@ -693,6 +693,27 @@ def _budget_exceeded(budget, graph_id: str = "") -> bool:
         return bool(budget.is_exceeded())
 
 
+def _budget_spent(budget) -> int:
+    """Cumulative spend across both budget contracts (issue #378 F2):
+    funnel-style spent() and kernel-contract spent_tokens attribute
+    (sidecar.BudgetStub). Never raises."""
+    if budget is None:
+        return 0
+    try:
+        return int(budget.spent())
+    except AttributeError:
+        return int(getattr(budget, "spent_tokens", 0) or 0)
+    except Exception as e:
+        logger.warning("budget.spent() failed: %s", e)
+        return 0
+
+
+def _estimate_messages_tokens(messages: list) -> int:
+    """Cheap deterministic raw-token estimate for per-call policy gates
+    (issue #378 F2): ~4 chars per token, no model calls."""
+    return sum(len(str(m.get("content", "") or "")) for m in messages) // 4
+
+
 def billable_prompt_tokens(usage: dict | None) -> int:
     """Issue #863 item 2: budget-meter the UNCACHED prompt only. Cached
     prompt tokens ride the provider prefix cache (88% hit rate measured on
@@ -737,8 +758,10 @@ class CacheTelemetry:
     def _extract(usage: dict) -> tuple:
         """(total_input, cached) from a provider usage payload. Anthropic
         style: input_tokens excludes cache reads, so total = uncached +
-        cached. OpenAI style: prompt_tokens already includes cached_tokens,
-        so total = prompt_tokens."""
+        cached; cache_creation_input_tokens (issue #378 F5) is billed input
+        at a premium rate and counts toward total. OpenAI style:
+        prompt_tokens already includes cached_tokens, so total =
+        prompt_tokens."""
         if not isinstance(usage, dict):
             return 0, 0
         cached = 0
@@ -751,7 +774,17 @@ class CacheTelemetry:
                     cached = int(usage[key] or 0)
                     break
         uncached = int(usage.get("prompt_tokens", 0) or 0) or int(usage.get("input_tokens", 0) or 0)
-        anthropic_style = any(k in usage for k in ("cache_read_input_tokens", "cache_read_tokens"))
+        cache_creation = int(usage.get("cache_creation_input_tokens", 0) or 0)
+        if cache_creation:
+            uncached += cache_creation
+        anthropic_style = any(
+            k in usage
+            for k in (
+                "cache_read_input_tokens",
+                "cache_read_tokens",
+                "cache_creation_input_tokens",
+            )
+        )
         total = uncached + cached if anthropic_style else uncached
         return total, cached
 
@@ -887,11 +920,13 @@ class LLMFunnel:
             return "other"
         return "other"
 
-    def record_failure(self, kind: str, detail: str = "") -> str:
+    def record_failure(self, kind: str, detail: str = "", ctx=None) -> str:
         if kind not in self.failures:
             kind = "other"
         self.failures[kind] += 1
-        self._emit("agent", "llm_failure", {"kind": kind, "detail": str(detail)[:200]}, None)
+        # Issue #378 F3: failure events ride the call context — session id
+        # and work-item attribution were always "" with ctx=None.
+        self._emit("agent", "llm_failure", {"kind": kind, "detail": str(detail)[:200]}, ctx)
         logger.warning("llm call failure kind=%s detail=%s", kind, detail)
         return kind
 
@@ -901,6 +936,7 @@ class LLMFunnel:
         finish_reason: str = "",
         parse_error: bool = False,
         detail: str = "",
+        ctx=None,
     ) -> str:
         """Classify a post-call outcome; counts it when failed, returns the
         kind ("" = success). Parse errors and truncations stay distinct:
@@ -910,7 +946,7 @@ class LLMFunnel:
         if not parse_error and not truncated:
             return ""
         kind = self.classify_failure(content, finish_reason, parse_error)
-        return self.record_failure(kind, detail or finish_reason)
+        return self.record_failure(kind, detail or finish_reason, ctx=ctx)
 
     def meter(self) -> dict:
         """Read-only meter view for consumers (console / AS / cowork):
@@ -956,8 +992,13 @@ class LLMFunnel:
         if policy is not None:
             cache_hit = self.cache.run_snapshot()["hit_rate"]
             cache_miss_ratio = 1.0 - float(cache_hit or 0.0)
-            spent = int(budget.spent()) if budget is not None and hasattr(budget, "spent") else 0
-            verdict = policy.pre_llm_verdict(spent, spent, cache_miss_ratio)
+            spent = _budget_spent(budget)
+            # Issue #378 F2: budget_tokens = cumulative spend (real contract
+            # attribute), raw_tokens = per-call prompt estimate — one number
+            # can never trip max_budget_tokens and max_raw_tokens
+            # independently.
+            raw_estimate = _estimate_messages_tokens(messages)
+            verdict = policy.pre_llm_verdict(spent, raw_estimate, cache_miss_ratio)
             if verdict == "block":
                 logger.warning("pre_llm policy blocked node=%s verdict=%s", node_label, verdict)
                 return False, "pre_llm policy blocked", messages
@@ -1043,6 +1084,7 @@ class LLMFunnel:
         # output failed to parse still counts against the budget — the
         # outcome is only classified into failure telemetry afterwards.
         budget = self.budget_ref
+        per_call_metered = None
         if budget is not None and usage:
             graph_id = getattr(ctx, "graph_id", "") or ""
             # Issue #863 item 2: cached prompt tokens ride the provider
@@ -1052,12 +1094,20 @@ class LLMFunnel:
             # raw totals.
             prompt_tokens = billable_prompt_tokens(usage)
             completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+            spent_before = _budget_spent(budget)
             try:
                 budget.record_usage(prompt_tokens, completion_tokens, graph_id=graph_id)
             except TypeError:
                 budget.record_usage(prompt_tokens, completion_tokens)
             except Exception as e:
                 logger.warning("budget record_usage failed: %s", e)
+                spent_before = None
+            # Issue #378 F1: the settlement event is a per-call cost row —
+            # report the delta this call added, not the running total
+            # (spent() inflated every row after the first call).
+            per_call_metered = (
+                _budget_spent(budget) - spent_before if spent_before is not None else None
+            )
         cache_delta = self.cache.record_usage(usage or {})
         # Issue #317: post_llm event push for downstream cost/telemetry
         # consumers (fusion-console P0-3) — the single source of truth for
@@ -1068,7 +1118,10 @@ class LLMFunnel:
 
                 prompt_total = int(usage.get("prompt_tokens", 0) or 0)
                 completion_total = int(usage.get("completion_tokens", 0) or 0)
-                cached = int(usage.get("cached_tokens", usage.get("prompt_cached", 0)) or 0)
+                # Issue #378 F4: same extraction as CacheTelemetry — nested
+                # OpenAI prompt_tokens_details.cached_tokens was reported 0.
+                _, extracted_cached = CacheTelemetry._extract(usage)
+                cached = extracted_cached or int(usage.get("prompt_cached", 0) or 0)
                 event = build_post_llm_event(
                     request_id=str(
                         getattr(ctx, "request_id", "")
@@ -1077,8 +1130,8 @@ class LLMFunnel:
                     ),
                     provider=self.provider,
                     model=model,
-                    metered_tokens=int(budget.spent())
-                    if budget is not None and hasattr(budget, "spent")
+                    metered_tokens=per_call_metered
+                    if per_call_metered is not None
                     else prompt_total - cached + completion_total,
                     raw_tokens=prompt_total + completion_total,
                     cached_tokens=cached,
@@ -1111,7 +1164,7 @@ class LLMFunnel:
         # failed parse on a billed call never masks as truncation.
         if parse_error or finish_reason:
             kind = self.record_outcome(
-                content=content, finish_reason=finish_reason, parse_error=parse_error
+                content=content, finish_reason=finish_reason, parse_error=parse_error, ctx=ctx
             )
             # Issue #95: a call that never finished (output-token limit) is
             # a typed fallback signal for the host — repair (json_repair)

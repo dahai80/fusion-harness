@@ -110,6 +110,9 @@ _REVIEW_TRANSITIONS = {
     ("needs_review", "approved"),
     ("needs_review", "needs_fix"),
     ("needs_fix", "needs_review"),
+    # Issue #380 T5: rework loop may resubmit from approved (docstring
+    # contract) — without this edge a resubmit after approval raised.
+    ("approved", "needs_review"),
 }
 WAKEUP_CAP_PER_TASK = 8
 _WAKEUP_KINDS = ("at", "every")
@@ -239,7 +242,13 @@ class TeamRuntime:
         self._tasks: Dict[str, TeamTask] = {}
         self._task_seq = 0
         self._inboxes: Dict[str, List[Dict[str, Any]]] = {m.name: [] for m in definition.members}
-        self._supplement_queues: Dict[str, Any] = {}
+        # Issue #380 T3: one slot per task orphaned sibling runs' queues —
+        # active run handles are a LIST per task (registration appends, its
+        # own finally removes exactly its queue).
+        self._supplement_queues: Dict[str, List[Any]] = {}
+        # Issue #380 T3: in-flight attempt numbers per task so overlapping
+        # runs never share a run-stream file.
+        self._active_attempts: Dict[str, set] = {}
         # Issue dahai80/fusion-agent-studio#859: lifetime token spend per
         # member name, enforced against TeamMember.budget_tokens.
         self._member_spent: Dict[str, int] = {}
@@ -351,6 +360,13 @@ class TeamRuntime:
                 "(review_state=%s, reason=review_not_approved)" % (task_id, task.review_state)
             )
         task.status = target
+        # Issue #380 T1: a task returned to the pick pool must not keep its
+        # stale assignee — claim_task gates on assignee is not None, so the
+        # #866 escape edge otherwise wedges the task forever (unclaimable
+        # even by its previous claimant).
+        if target == "todo" and task.assignee is not None:
+            logger.info("task reset to todo clears assignee task=%s old=%s", task_id, task.assignee)
+            task.assignee = None
         if blocked_by is not None:
             task.blocked_by = list(blocked_by)
         if reason:
@@ -627,6 +643,10 @@ class TeamRuntime:
             metadata=metadata,
         )
         attempt = self._next_attempt(task_id)
+        active = self._active_attempts.setdefault(task_id, set())
+        while attempt in active:
+            attempt += 1
+        active.add(attempt)
         stream = self._open_run_stream(task_id, attempt)
         base_payload = {
             "task_id": task_id,
@@ -663,7 +683,7 @@ class TeamRuntime:
         import asyncio
 
         steer_queue: asyncio.Queue = asyncio.Queue()
-        self._supplement_queues[task_id] = steer_queue
+        self._supplement_queues.setdefault(task_id, []).append(steer_queue)
         # Issue #273: effective tool surface + mode for this run — per-call
         # override wins, else the dispatcher-level defaults from __init__.
         effective_tools = list(
@@ -680,7 +700,16 @@ class TeamRuntime:
                 parent_mode=effective_mode,
             )
         finally:
-            self._supplement_queues.pop(task_id, None)
+            # Remove exactly this run's queue; siblings stay steerable.
+            queues = self._supplement_queues.get(task_id)
+            if queues is not None:
+                try:
+                    queues.remove(steer_queue)
+                except ValueError:
+                    pass
+                if not queues:
+                    self._supplement_queues.pop(task_id, None)
+            self._active_attempts.get(task_id, set()).discard(attempt)
         if stream is not None:
             session = captured.get("session")
             stream.append(
@@ -821,12 +850,14 @@ class TeamRuntime:
             raise ValueError("steer content required")
         if origin not in ("operator", "lead"):
             raise ValueError("steer origin must be 'operator' or 'lead'")
-        queue = self._supplement_queues.get(task_id)
-        if queue is None:
+        queues = self._supplement_queues.get(task_id)
+        if not queues:
             logger.info("steer dropped: no active run task=%s", task_id)
             return False
         prefix = "lead note" if origin == "lead" else "operator note"
-        queue.put_nowait("[steer] %s: %s" % (prefix, content.strip()))
+        # Issue #380 T3: deliver to the oldest active run (first come,
+        # first steered); sibling runs stay steerable on later calls.
+        queues[0].put_nowait("[steer] %s: %s" % (prefix, content.strip()))
         logger.info("steer queued task=%s origin=%s", task_id, origin)
         return True
 
@@ -948,6 +979,10 @@ class TeamRuntime:
         stored in the inbox record."""
         self._require_member(msg.sender)
         self._require_member(msg.recipient)
+        # Issue #380 T4: a disbanded team's inboxes are cleaned up — sending
+        # after disband must not report delivered and recreate the files.
+        if self._lifecycle == "DISBANDED":
+            raise TeamStateError("team DISBANDED — send rejected (issue #380)")
         for name in msg.mentions:
             self._require_member(name)
         if not msg.msg_id:
@@ -1084,6 +1119,9 @@ class TeamRuntime:
             "task_seq": self._task_seq,
             "tasks": {tid: asdict(t) for tid, t in self._tasks.items()},
             "inboxes": self._inboxes,
+            # Issue #380 T2: the lifetime spend ledger is budget enforcement
+            # state — a save/load round trip must not reset it to 0.
+            "member_spent": dict(self._member_spent),
         }
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         with open(path, "w", encoding="utf-8") as fh:
@@ -1099,6 +1137,8 @@ class TeamRuntime:
         self._task_seq = state["task_seq"]
         self._tasks = {tid: TeamTask(**data) for tid, data in state["tasks"].items()}
         self._inboxes = {m: list(v) for m, v in state["inboxes"].items()}
+        # Issue #380 T2: older state files predate the ledger — default {}.
+        self._member_spent = {str(k): int(v) for k, v in (state.get("member_spent") or {}).items()}
         logger.info("team state loaded path=%s tasks=%d", path, len(self._tasks))
 
     def _emit(self, event: str, payload: Dict[str, Any]) -> None:

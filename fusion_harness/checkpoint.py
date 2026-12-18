@@ -92,11 +92,18 @@ class CheckpointStore:
             ).fetchone()
             seq = int(row[0])
         lineage = state.lineage_id or session_id
+        exists = self._conn.execute(
+            "SELECT 1 FROM checkpoints WHERE session_id = ? AND seq = ?", (session_id, seq)
+        ).fetchone()
         self._conn.execute(
             "INSERT OR REPLACE INTO checkpoints (session_id, seq, created_at, state, lineage_id) VALUES (?, ?, ?, ?, ?)",
             (session_id, seq, self._clock(), state.to_json(), lineage),
         )
         self._conn.commit()
+        if exists:
+            # Issue #372 minor: an explicit-seq overwrite is silently
+            # indistinguishable from a routine save — say so.
+            logger.warning("checkpoint REPLACED existing session=%s seq=%d", session_id, seq)
         logger.info(
             "checkpoint saved session=%s seq=%d msgs=%d lineage=%s",
             session_id,
@@ -131,6 +138,26 @@ class CheckpointStore:
         ).fetchall()
         return [{"seq": int(r[0]), "created_at": float(r[1])} for r in rows]
 
+    def _protected_fork_seqs(self) -> Dict[str, set]:
+        # Issue #372: fork points live at arbitrary seqs, not just seq 1 —
+        # every child's root checkpoint cites parent_checkpoint {session_id,
+        # seq}, and pruning that seq makes the forked-from state
+        # unrecoverable while the child's chain keeps citing it.
+        refs: Dict[str, set] = {}
+        for row in self._conn.execute("SELECT state FROM checkpoints WHERE seq = 1"):
+            try:
+                st = json.loads(row[0])
+            except (TypeError, ValueError):
+                continue
+            p = st.get("parent_checkpoint") or {}
+            sid = p.get("session_id")
+            if sid and p.get("seq"):
+                try:
+                    refs.setdefault(str(sid), set()).add(int(p["seq"]))
+                except (TypeError, ValueError):
+                    continue
+        return refs
+
     def prune(self, session_id: str, keep_last: int = 10) -> int:
         row = self._conn.execute(
             "SELECT COALESCE(MAX(seq), 0) FROM checkpoints WHERE session_id = ?",
@@ -141,10 +168,21 @@ class CheckpointStore:
         if cutoff <= 0:
             return 0
         # Lineage root (seq 1) is never pruned — the fork/resume anchor.
-        cur = self._conn.execute(
-            "DELETE FROM checkpoints WHERE session_id = ? AND seq <= ? AND seq > 1",
-            (session_id, cutoff),
-        )
+        # Fork points cited by any child's parent_checkpoint are protected
+        # too: deleting them breaks the child lineage silently.
+        protected = self._protected_fork_seqs().get(session_id, set())
+        if protected:
+            marks = ",".join("?" for _ in protected)
+            cur = self._conn.execute(
+                "DELETE FROM checkpoints WHERE session_id = ? AND seq <= ? AND seq > 1 "
+                "AND seq NOT IN (%s)" % marks,
+                (session_id, cutoff, *sorted(protected)),
+            )
+        else:
+            cur = self._conn.execute(
+                "DELETE FROM checkpoints WHERE session_id = ? AND seq <= ? AND seq > 1",
+                (session_id, cutoff),
+            )
         self._conn.commit()
         logger.info("checkpoints pruned session=%s removed=%d", session_id, cur.rowcount)
         return cur.rowcount

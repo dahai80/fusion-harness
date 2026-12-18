@@ -51,8 +51,26 @@ class TrajectoryRecord:
             )
         self.ts = self.ts or _now_ms()
         if self.event == "model_call_meta":
-            banned = ("prompt", "completion", "messages", "content", "text")
-            leaked = [k for k in self.payload if k.lower() in banned]
+            # Issue #371: the privacy ban is recursive — content nested
+            # under a non-banned key (e.g. meta.prompt) used to pass the
+            # top-level-only scan and land in the shareable trajectory
+            # file. Payloads are small; a deep scan is cheap.
+            banned = {"prompt", "completion", "messages", "content", "text"}
+            leaked: list[str] = []
+
+            def _scan(obj: Any, path: str) -> None:
+                if isinstance(obj, dict):
+                    for k, v in obj.items():
+                        p = "%s.%s" % (path, k) if path else str(k)
+                        if str(k).lower() in banned:
+                            leaked.append(p)
+                        else:
+                            _scan(v, p)
+                elif isinstance(obj, list):
+                    for i, v in enumerate(obj):
+                        _scan(v, "%s[%d]" % (path, i))
+
+            _scan(self.payload, "")
             if leaked:
                 raise TrajectorySchemaError(
                     "model_call_meta must not carry prompt/completion content: %s" % leaked
@@ -109,6 +127,18 @@ _LEGACY_EVENT_MAP = {
 }
 
 
+def _legacy_ts(value: Any) -> int:
+    # Issue #371: a legacy record with a non-numeric ts raised a bare
+    # ValueError that skip_corrupt never saw, aborting the whole mixed-pool
+    # read. Coerce defensively; unusable values default to 0 and
+    # TrajectoryRecord stamps the wall clock.
+    try:
+        f = float(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    return int(f * 1000) if f < 10**12 else int(f)
+
+
 def _map_legacy_event(raw: str, payload: Dict[str, Any]) -> str:
     if raw in EVENTS:
         return raw
@@ -141,9 +171,7 @@ def _adapt_cowork(data: Dict[str, Any]) -> Optional[TrajectoryRecord]:
         # TrajectoryRecord validation mid-stream.
         node_id=str(data.get("node_id") or data.get("member") or "workflow"),
         member=str(data.get("member") or ""),
-        ts=int(float(data.get("ts") or 0) * 1000)
-        if float(data.get("ts") or 0) < 10**12
-        else int(data.get("ts") or 0),
+        ts=_legacy_ts(data.get("ts")),
         event=_map_legacy_event(raw_event, payload),
         payload=payload,
         status="error" if data.get("is_error") else status,

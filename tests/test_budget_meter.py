@@ -94,3 +94,79 @@ def test_meter_empty_funnel():
     assert meter["calls"] == 0
     assert meter["failure_rate"] == 0.0
     assert meter["budget_spent_tokens"] is None
+
+
+class _CapturingDispatcher:
+    def __init__(self):
+        self.events = []
+
+    def dispatch(self, event):
+        self.events.append(event)
+
+
+@pytest.mark.asyncio
+async def test_post_llm_meters_per_call_delta_issue_378_f1():
+    budget = _Budget()
+    dispatcher = _CapturingDispatcher()
+    funnel = LLMFunnel(budget_ref=budget, post_llm_dispatcher=dispatcher)
+    await funnel.pre_llm(_Ctx(), "n1")
+    funnel.post_llm(_Ctx(), "n1", model="m1", usage={"prompt_tokens": 100, "completion_tokens": 10})
+    await funnel.pre_llm(_Ctx(), "n1")
+    funnel.post_llm(_Ctx(), "n1", model="m1", usage={"prompt_tokens": 100, "completion_tokens": 10})
+    metered = [e.metered_tokens for e in dispatcher.events]
+    assert metered == [110, 110], "per-call settlement, not cumulative spend"
+    assert budget.spent_tokens == 220
+
+
+@pytest.mark.asyncio
+async def test_pre_llm_policy_sees_kernel_budget_spend_issue_378_f2():
+    from fusion_harness.sidecar import BudgetStub
+    from fusion_harness.gate_rpc import HarnessPolicy
+
+    budget = BudgetStub(limit_tokens=1000)
+    budget.spent_tokens = 5000
+    policy = HarnessPolicy.from_dict({"pre_llm": {"max_budget_tokens": 1000}})
+    funnel = LLMFunnel(budget_ref=budget, policy=policy)
+    ok, reason, _ = await funnel.pre_llm(_Ctx(), "n1", messages=[{"role": "user", "content": "hi"}])
+    assert ok is False, "policy sees real kernel-contract spend, not 0"
+    assert "policy" in reason
+
+
+@pytest.mark.asyncio
+async def test_llm_failure_carries_session_issue_378_f3():
+    from fusion_harness.funnels import LifecycleBus
+
+    bus = LifecycleBus()
+    funnel = LLMFunnel(lifecycle_bus=bus)
+    funnel.record_failure("parse_error", "bad json", ctx=_Ctx())
+    events = [e for e in bus.replay() if e.event == "llm_failure"]
+    assert events and events[0].session_id == "s1", "failure rides call context"
+
+
+@pytest.mark.asyncio
+async def test_settlement_cached_tokens_nested_openai_issue_378_f4():
+    dispatcher = _CapturingDispatcher()
+    funnel = LLMFunnel(post_llm_dispatcher=dispatcher)
+    usage = {
+        "prompt_tokens": 100,
+        "completion_tokens": 10,
+        "prompt_tokens_details": {"cached_tokens": 70},
+    }
+    funnel.post_llm(_Ctx(), "n1", model="m1", usage=usage)
+    assert dispatcher.events[0].cached_tokens == 70, "nested cache details visible in cost row"
+    assert dispatcher.events[0].metered_tokens == 40
+
+
+def test_cache_creation_tokens_billed_issue_378_f5():
+    from fusion_harness.funnels import CacheTelemetry, billable_prompt_tokens
+
+    usage = {
+        "input_tokens": 10,
+        "cache_creation_input_tokens": 500,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 5,
+    }
+    total, cached = CacheTelemetry._extract(usage)
+    assert total == 510, "cache-write tokens are billed input"
+    assert cached == 0
+    assert billable_prompt_tokens(usage) == 510
