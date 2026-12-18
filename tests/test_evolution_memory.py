@@ -2,6 +2,7 @@
 (arXiv 2611.18856). Gate: records land only after a verdict; summarize_for
 surfaces decisive rationales without leaking other components."""
 
+import json
 import os
 import sys
 import tempfile
@@ -131,3 +132,32 @@ def test_counts_telemetry():
     mem.append(_rec(verdict="rollback"))
     counts = mem.counts()
     assert counts["keep"] == 1 and counts["rollback"] == 1
+
+
+def test_change_id_no_collision_after_schema_invalid_skip_issue_365():
+    with tempfile.TemporaryDirectory() as td:
+        path = os.path.join(td, "evo.jsonl")
+        mem = EvolutionMemory(path=path)
+        mem.append(_rec(rationale="r1"))
+        mem.append(_rec(rationale="r2"))
+        mem.append(_rec(rationale="r3"))
+        lines = open(path, encoding="utf-8").read().splitlines()
+        bad = json.loads(lines[1])
+        bad["verdict"] = "bogus"
+        lines[1] = json.dumps(bad)
+        open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+        mem2 = EvolutionMemory(path=path)
+        nxt = mem2.append(_rec(rationale="r4"))
+        ids = [r.change_id for r in mem2.query(component="prompt:summarizer")]
+        assert ids.count(nxt.change_id) == 1, ids
+        assert nxt.change_id == "evo-0004", ids
+
+
+def test_blank_outcome_lines_rejected_issue_365():
+    import pytest
+
+    with pytest.raises(EvolutionMemoryError):
+        _rec(predicted_outcomes=["   "], observed_outcomes=[""])
+    with pytest.raises(EvolutionMemoryError):
+        _rec(predicted_outcomes=["real outcome"], observed_outcomes=["", "   "])
+    assert _rec(predicted_outcomes=["ok"], observed_outcomes=["", "real"])

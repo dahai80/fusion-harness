@@ -17,6 +17,7 @@ never prompts, completions, or dataset content. Zero model calls.
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
@@ -51,9 +52,11 @@ class EvolutionRecord:
             raise EvolutionMemoryError("component required")
         if not self.rationale or not self.rationale.strip():
             raise EvolutionMemoryError("rationale required")
-        if not str(self.predicted_outcomes or "").strip() and not self.predicted_outcomes:
+        if not any(str(x).strip() for x in (self.predicted_outcomes or [])):
+            # Issue #365: element-wise validation — the old str(repr) trick
+            # let whitespace-only entries like ["   "] pass as "provided".
             raise EvolutionMemoryError("predicted outcomes required")
-        if not str(self.observed_outcomes or "").strip() and not self.observed_outcomes:
+        if not any(str(x).strip() for x in (self.observed_outcomes or [])):
             raise EvolutionMemoryError("observed outcomes required")
         if self.verdict not in VERDICTS:
             raise EvolutionMemoryError(
@@ -80,6 +83,7 @@ class EvolutionMemory:
     def _load(self) -> None:
         if not os.path.exists(self.path):
             return
+        max_id = 0
         with open(self.path, "r", encoding="utf-8") as fh:
             for line in fh:
                 line = line.strip()
@@ -88,13 +92,31 @@ class EvolutionMemory:
                 try:
                     data = json.loads(line)
                     self._records.append(EvolutionRecord(**data))
+                    if data.get("change_id"):
+                        max_id = max(max_id, self._numeric_suffix(str(data["change_id"])))
                 except (json.JSONDecodeError, TypeError, EvolutionMemoryError) as exc:
                     logger.error("evolution memory: skipping corrupt record: %s", exc)
+                    # Issue #365: a skipped record still consumed its id when
+                    # first persisted — track parseable-but-invalid ids too,
+                    # or the next append reuses a live change_id.
+                    try:
+                        data = json.loads(line)
+                        if isinstance(data, dict) and data.get("change_id"):
+                            max_id = max(max_id, self._numeric_suffix(str(data["change_id"])))
+                    except json.JSONDecodeError:
+                        pass
+        self._next_id = max_id + 1
         logger.info("evolution memory loaded path=%s records=%d", self.path, len(self._records))
+
+    @staticmethod
+    def _numeric_suffix(change_id: str) -> int:
+        m = re.search(r"(\d+)$", change_id or "")
+        return int(m.group(1)) if m else 0
 
     def append(self, record: EvolutionRecord) -> EvolutionRecord:
         if not record.change_id:
-            record.change_id = "evo-%04d" % (len(self._records) + 1)
+            record.change_id = "evo-%04d" % (getattr(self, "_next_id", len(self._records) + 1))
+            self._next_id = getattr(self, "_next_id", len(self._records) + 1) + 1
         self._records.append(record)
         if self.path:
             with open(self.path, "a", encoding="utf-8") as fh:
