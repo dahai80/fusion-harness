@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.67.0
+version: 0.68.0
 updated: 2026-12-18
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,21 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.68.0 (2026-12-18)
+
+### Fixed
+
+- Audit hardening batch (PR #388, one commit per issue):
+  - Trajectory (#371): the `model_call_meta` privacy ban walks nested dicts/lists and raises with the dotted path — a nested prompt field no longer sneaks past the top-level-only scan; legacy non-numeric `ts` values stamp wall-clock instead of crashing `skip_corrupt` reads.
+  - Checkpoint (#372): `prune` preserves child fork points (parent_checkpoint references are protected), so pruning a parent no longer dangles a child's `fork_chain` entry or destroys the forked-from state; overwriting an existing session/seq logs a REPLACE warning.
+  - UDS ingest (#373): the in-memory dedup window is capped (LRU, ledger INSERT OR IGNORE stays the durable dedup); a failed ledger write un-sees the event and re-buffers it — gateway retries no longer vanish behind a false ok ack.
+  - Human gate (#374): reply/cancel/resolve wake parked waiters via `loop.call_soon_threadsafe` (bare `asyncio.Event.set()` from a foreign RPC thread is not thread-safe and left waiters parked); an unreadable queue file is backed up to `.corrupt-<ts>` before any persist can replace it with partial state.
+  - Destructive gate (#375): server-side confirmation fields are actually stripped from args before the permission engine and question payload see them (logged + telemetry event); re-requesting a finalized call returns the cached decision instead of leaking a second question; dead `_locks` state removed.
+  - Scoped permissions (#376): an empty resource matches only the `*` scope for allow evaluation (a narrow grant no longer authorizes resourceless high-risk calls); deny rules keep wildcard-on-empty as fail-safe. Approval-queue resolves bind bare resources exactly (new `exact:` scope) — `/tmp/build` no longer matches `/tmp/build2`. Contract doc updated.
+  - Gate RPC (#377): the mini-YAML parser strips inline `#` comments from scalars and list items (quoted `#` preserved) — numeric policy fields with trailing comments parse, and `tool_admit` allow entries match the bare tool name.
+  - Funnels (#378): the post-LLM settlement event reports the per-call budget delta, not the cumulative running total; the pre-LLM policy reads the kernel-contract `spent_tokens` and a per-call raw estimate; `llm_failure` events ride the call context; nested OpenAI `prompt_tokens_details.cached_tokens` and Anthropic `cache_creation_input_tokens` are metered.
+  - Team runtime (#380): a task reset to `todo` clears its stale assignee (the #866 escape edge no longer wedges tasks); the member spend ledger survives save/load; steer queues are per-run lists with an in-flight attempt guard; `send` after `DISBANDED` is rejected; `approved -> needs_review` resubmission edge added.
 
 ## 0.67.0 (2026-12-18)
 
