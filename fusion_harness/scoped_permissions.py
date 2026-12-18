@@ -319,7 +319,9 @@ class ScopedPermissionEngine:
                 logger.info("scoped floor deny (inherited) action=%s", action)
                 return "deny"
         for rule in snapshot:
-            if rule.allowed is False and rule.matches(action, resource, moment, empty_wildcard=True):
+            if rule.allowed is False and rule.matches(
+                action, resource, moment, empty_wildcard=True
+            ):
                 logger.info("scoped deny subject=%s action=%s", rule.subject, action)
                 return "deny"
         if self.level == "bypass":

@@ -295,8 +295,10 @@ class TestRerequestCachedIssue375:
         d1 = gate.request("c5", "fs.delete", "s1", {})
         qid = d1.question_id
         hg.cancel(qid)
+
         async def finalize():
             return await gate.decide("c5", timeout=0.1)
+
         d_final = asyncio.run(finalize())
         assert d_final.outcome == "timeout"
         before = len(hg.list_questions())
