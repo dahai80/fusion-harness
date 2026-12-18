@@ -7,14 +7,24 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.63.0
-updated: 2026-12-17
+version: 0.64.0
+updated: 2026-12-18
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.64.0 (2026-12-18)
+
+### Added
+
+- Chaos dose-delivery enforcement (PR #355, issue #354): `InvariantChecker.check_fault_coverage(scheduled, executed)` — every scheduled fault must appear in the executed record (recorded failures count as evidence; silence does not), wired into `ChaosOrchestrator.run()` whenever a fault injector is present. `InvariantChecker.check_soak_mix(outcomes)` promotes the Ch.12 80/15/5 mix from advisory report flag to a gated invariant via `ChaosConfig.enforce_soak_mix` (default `False`, behavior preserved) — a 100%-DELIVERED run with no fault pressure no longer reads as green when the gate is on.
+
+### Fixed
+
+- `ProcessFaultInjector` sigstop branch: removed dead conditional (both ternary arms were `signal.SIGSTOP`).
 
 ## 0.63.0 (2026-12-17)
 
