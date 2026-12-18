@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.64.0
+version: 0.65.0
 updated: 2026-12-18
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,16 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.65.0 (2026-12-18)
+
+### Added
+
+- Cache-warming TTL gate (PR #361, issue #358): `CacheWarmingGate.decide()` consults `PrefixTelemetry.ttl_seconds_remaining` — prefixes inside the configurable `min_ttl_sec` horizon (default `MIN_TTL_SEC=5.0`) skip with reason "ttl too short to realize reuse" instead of paying the warming ping for a cache that expires before the next reuse window. Unreported TTL (0.0) stays ungated. `warm_list()` dedupes per prefix (latest decision wins, first-appearance order) so hosts no longer issue duplicate warming pings across batches.
+
+### Fixed
+
+- Compactor audit hardenings (PR #361, issue #359): `should_compact()` checks the manual tier first (it was unreachable dead code under the default buffer ordering); `compact(level="none")` is a true no-op (microcompact no longer truncates tool content); `reactive_strip()` keeps assistant(tool_calls) paired with its tool results (no orphaned tool_call_id payloads); `after_tokens` is measured after retention + anchor injection so log lines and lifecycle payloads match the context actually sent; refusal classification is per-sentence with a forward-intent exemption ("will re-run CI" is honest self-reporting, not a refusal).
 
 ## 0.64.0 (2026-12-18)
 
