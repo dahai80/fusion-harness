@@ -114,19 +114,26 @@ class ScopedPermission:
     def live(self, now: float) -> bool:
         return self.expires_at is None or now < self.expires_at
 
-    def matches(self, action: str, resource: str = "", now: float = 0.0) -> bool:
+    def matches(
+        self, action: str, resource: str = "", now: float = 0.0, empty_wildcard: bool = False
+    ) -> bool:
         if not self.live(now):
             return False
         if self.subject != "*" and self.subject != action:
             return False
-        return any(_scope_match(scope, resource) for scope in self.scopes)
+        return any(_scope_match(scope, resource, empty_wildcard) for scope in self.scopes)
 
 
-def _scope_match(scope: str, resource: str) -> bool:
+def _scope_match(scope: str, resource: str, empty_wildcard: bool = False) -> bool:
     if scope == "*":
         return True
+    # Issue #376: an empty resource previously matched ANY non-* scope — a
+    # narrow grant (file:/home/user/project) silently authorized every
+    # resourceless call, bypassing the high-risk guard. Empty resources now
+    # match only the wildcard scope. Deny evaluation keeps the old wildcard
+    # behavior (empty_wildcard=True) as fail-safe over-blocking.
     if not resource:
-        return True
+        return empty_wildcard
     if scope.startswith("file:"):
         prefix = scope[5:].replace("**", "")
         return _path_match(resource, prefix)
@@ -136,9 +143,11 @@ def _scope_match(scope: str, resource: str) -> bool:
     if scope.startswith("url:"):
         prefix = scope[4:].replace("**", "").rstrip("/")
         return resource.rstrip("/") == prefix or resource.rstrip("/").startswith(prefix + "/")
-    # plain scope (no file:/command:/url: prefix): prefix match on resource
-    # (upstream fell through to True for unknown prefixes — not copied:
-    # a scoped deny that matches everything is a deny-first hazard)
+    if scope.startswith("exact:"):
+        return resource == scope[6:]
+    # plain scope (no file:/command:/url:/exact: prefix): prefix match on
+    # resource (upstream fell through to True for unknown prefixes — not
+    # copied: a scoped deny that matches everything is a deny-first hazard)
     return resource.startswith(scope)
 
 
@@ -306,11 +315,11 @@ class ScopedPermissionEngine:
         # Issue #90: inherited floor denies evaluate before everything — a
         # child can add rules but never un-deny what the parent denied.
         for rule in self._floor_denies:
-            if rule.matches(action, resource, moment):
+            if rule.matches(action, resource, moment, empty_wildcard=True):
                 logger.info("scoped floor deny (inherited) action=%s", action)
                 return "deny"
         for rule in snapshot:
-            if rule.allowed is False and rule.matches(action, resource, moment):
+            if rule.allowed is False and rule.matches(action, resource, moment, empty_wildcard=True):
                 logger.info("scoped deny subject=%s action=%s", rule.subject, action)
                 return "deny"
         if self.level == "bypass":
@@ -376,7 +385,21 @@ class ScopedPermissionEngine:
             return False
         rule = ScopedPermission(
             subject=item.action,
-            scopes=(item.resource,) if item.resource else ("*",),
+            # Issue #376: bare plain scopes match via raw startswith, so a
+            # denial for /tmp/build would also deny /tmp/build2 (and an
+            # approval would silently allow it). Bare resources are bound
+            # exactly; scope-shaped resources (file:/command:/url:/*) keep
+            # their prefix semantics.
+            scopes=(
+                (item.resource,)
+                if (
+                    item.resource == "*"
+                    or item.resource.startswith(("file:", "command:", "url:", "exact:"))
+                )
+                else ("exact:" + item.resource,)
+            )
+            if item.resource
+            else ("*",),
             allowed=bool(approve),
         )
         self._rules_append(rule)
