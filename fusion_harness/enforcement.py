@@ -95,6 +95,10 @@ def guard_tool_output_with_spill(
 
 
 HARD_EVICT_UTILIZATION = 0.90
+# issue #385: matches the 70% WARN_COMPACT trigger in
+# budget_settlement.propose_policy_transition — utilization below this after
+# a compaction marks a fresh window.
+WARN_COMPACT_UTILIZATION = 0.70
 
 
 def hard_evict_at_90(
@@ -293,6 +297,13 @@ class EnforcementEngine:
                     "enforced spill prune task=%s turn=%s pruned=%d", work_item_id, turn_id, pruned
                 )
 
+    def mark_window_boundary(self) -> None:
+        """issue #385: consumer-side explicit window boundary — call after
+        compaction/degradation completes outside observe() so the next window
+        can propose WARN_COMPACT again. Automatic re-arm (utilization drop
+        below the 70% trigger) covers the in-observe compaction path."""
+        self._compacted_window = False
+
     def observe(
         self,
         work_item_id: str,
@@ -317,6 +328,17 @@ class EnforcementEngine:
             if error_signature
             else 0
         )
+        if self._compacted_window and context_utilization < WARN_COMPACT_UTILIZATION:
+            # issue #385: utilization dropping below the 70% trigger after a
+            # WARN_COMPACT is evidence a fresh window opened (compaction ran);
+            # re-arm so the new window can be maintained when it grows again.
+            self._compacted_window = False
+            logger.info(
+                "enforcement window re-armed task=%s turn=%s util=%.3f",
+                work_item_id,
+                turn_id,
+                context_utilization,
+            )
         proposal = propose_policy_transition(
             context_utilization=context_utilization,
             repeated_error_count=repeated,
