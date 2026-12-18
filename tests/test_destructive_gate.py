@@ -241,3 +241,65 @@ class TestFunnelWiring:
         funnel = self._funnel(gate)
         outcome = asyncio.run(funnel.admit(self._ctx(), tool_name="fs.read", args={}))
         assert outcome.allowed is True
+
+
+class TestServerConfirmStripIssue375:
+    def test_confirm_keys_stripped_before_engine(self, tmp_path):
+        class SpyEngine:
+            def __init__(self):
+                self.seen_args = None
+
+            def evaluate(self, tool_name, args):
+                self.seen_args = args
+                return None
+
+        gate, hg = _gate(tmp_path)
+        engine = SpyEngine()
+        gate.permission_engine = engine
+        gate.request("c1", "fs.delete", "s1", {"path": "/tmp/x", "confirmed": True})
+        assert engine.seen_args == {"path": "/tmp/x"}, "server confirm key never reaches engine"
+        q = hg.list_questions()[0]
+        assert q.payload.get("call_id") == "c1"
+        # request() itself still gates on tool name, not on the stripped keys
+        assert q.status == "pending"
+
+    def test_confirm_keys_present_is_telemetrized(self, tmp_path):
+        from fusion_harness.funnels import LifecycleBus
+
+        bus = LifecycleBus()
+        gate, _ = _gate(tmp_path, bus=bus)
+        gate.request("c2", "db.drop_table", "s1", {"server_confirmed": True})
+        events = [e.event for e in bus.replay() if e.domain == "approval"]
+        assert "destructive_server_confirm_stripped" in events
+
+    def test_clean_args_not_telemetrized(self, tmp_path):
+        from fusion_harness.funnels import LifecycleBus
+
+        bus = LifecycleBus()
+        gate, _ = _gate(tmp_path, bus=bus)
+        gate.request("c3", "fs.read", "s1", {"path": "/tmp"})
+        events = [e.event for e in bus.replay() if e.domain == "approval"]
+        assert "destructive_server_confirm_stripped" not in events
+
+
+class TestRerequestCachedIssue375:
+    def test_rerequest_after_final_returns_cached_decision(self, tmp_path):
+        gate, hg = _gate(tmp_path)
+        d1 = gate.request("c4", "fs.read", "s1", {})
+        assert d1.outcome == "not_destructive"
+        d2 = gate.request("c4", "fs.read", "s1", {})
+        assert d2 is d1, "final decision cached across re-request"
+
+    def test_rerequest_after_deny_opens_no_new_question(self, tmp_path):
+        gate, hg = _gate(tmp_path)
+        d1 = gate.request("c5", "fs.delete", "s1", {})
+        qid = d1.question_id
+        hg.cancel(qid)
+        async def finalize():
+            return await gate.decide("c5", timeout=0.1)
+        d_final = asyncio.run(finalize())
+        assert d_final.outcome == "timeout"
+        before = len(hg.list_questions())
+        d2 = gate.request("c5", "fs.delete", "s1", {})
+        assert d2.outcome == "timeout", "cached final returned on re-request"
+        assert len(hg.list_questions()) == before, "no second question leaked"
