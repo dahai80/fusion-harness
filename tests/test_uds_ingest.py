@@ -142,3 +142,35 @@ def test_dedup_durable_across_restart():
     assert inserted is False, "durable dedup: replayed request_id not re-inserted"
     assert len(reopened.query()["rows"]) == 1
     reopened.close()
+
+
+def test_flush_failure_requeues_not_lost_issue_373():
+    class FlakyLedger:
+        def __init__(self):
+            self.calls = 0
+            self.written = []
+
+        def record_post_llm(self, payload):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("transient ledger failure")
+            self.written.append(payload.get("request_id"))
+
+    server = UdsIngestServer(tempfile.mkdtemp() + "/ingest.sock", ledger=FlakyLedger())
+    r1 = server.ingest_post_llm(_event("req-flaky"))
+    assert r1["ok"] and r1["deduped"] is False
+    assert server.flush() == 0, "failed write counted as written"
+
+    # Replay while the event is still requeued: must NOT be acked as deduped
+    # (the ledger never got it — acking ok/deduped would hide the loss).
+    r2 = server.ingest_post_llm(_event("req-flaky"))
+    assert r2["deduped"] is False, "failed event un-seen after write failure"
+    assert server.stats.deduped == 0
+
+    # Next flush retries the requeued payload (plus the replay's copy —
+    # at-least-once; the ledger's INSERT OR IGNORE absorbs the double-write).
+    assert server.flush() == 2
+    assert server.ledger.written == ["req-flaky", "req-flaky"]
+    # Now a replay is a real dedup.
+    r3 = server.ingest_post_llm(_event("req-flaky"))
+    assert r3["deduped"] is True

@@ -27,6 +27,7 @@ import os
 import socket
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -37,6 +38,10 @@ PROTOCOL_VERSION = "1.0"
 DEFAULT_BATCH_SIZE = 20
 DEFAULT_FLUSH_INTERVAL_SEC = 2.0
 SOCKET_BACKLOG = 8
+# Cap on the in-memory dedup window (issue #373). The ledger's
+# INSERT OR IGNORE is the durable dedup; this set only short-circuits
+# acks within recent traffic and must stay bounded.
+MAX_SEEN_IDS = 100_000
 
 
 class UdsIngestError(Exception):
@@ -73,6 +78,10 @@ class UdsIngestServer:
         self.stats = IngestStats()
         self._buffer: List[Dict[str, Any]] = []
         self._seen: set = set()
+        # Issue #373: bounded dedup window — the set is not persisted and
+        # durable dedup is the ledger's INSERT OR IGNORE, so evicting the
+        # oldest ids loses nothing; unbounded growth was a memory leak.
+        self._seen_order: deque = deque()
         self._lock = threading.Lock()
         self._sock: Optional[socket.socket] = None
         self._threads: List[threading.Thread] = []
@@ -193,6 +202,9 @@ class UdsIngestServer:
                 self.stats.deduped += 1
                 return {"ok": True, "event_id": event_id, "deduped": True}
             self._seen.add(event_id)
+            self._seen_order.append(event_id)
+            while len(self._seen_order) > MAX_SEEN_IDS:
+                self._seen.discard(self._seen_order.popleft())
             self._buffer.append(payload)
             should_flush = len(self._buffer) >= self.batch_size
         if should_flush:
@@ -212,6 +224,7 @@ class UdsIngestServer:
             batch = self._buffer
             self._buffer = []
         written = 0
+        failed: List[Dict[str, Any]] = []
         if self.ledger is not None:
             for payload in batch:
                 try:
@@ -219,8 +232,23 @@ class UdsIngestServer:
                     written += 1
                 except Exception as exc:  # noqa: BLE001 - flush is best-effort per event
                     logger.error("ledger write failed for %s: %s", payload.get("request_id"), exc)
+                    failed.append(payload)
         with self._lock:
             self.stats.flushed += written
             self.stats.flushes += 1
+            if failed:
+                # Issue #373: a failed write must NOT leave the id in _seen —
+                # the gateway holds an ok ack, so its retry would be deduped
+                # against a buffer that dropped the event: silent permanent
+                # loss. Un-see and re-buffer for the next flush.
+                for payload in failed:
+                    eid = str(payload.get("request_id", "") or payload.get("event_id", ""))
+                    self._seen.discard(eid)
+                    try:
+                        self._seen_order.remove(eid)
+                    except ValueError:
+                        pass
+                    self._buffer.append(payload)
+                logger.warning("requeued %d failed event(s) for retry", len(failed))
         logger.info("ingest flush: %d event(s) written", written)
         return written
