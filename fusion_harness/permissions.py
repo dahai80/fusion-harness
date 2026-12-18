@@ -135,16 +135,23 @@ class PermissionRule:
         return ctx_role in self.roles
 
     def matches_scope(self, args: Any) -> bool:
-        # path_scope restricts the rule to tool args whose paths live under one
-        # of the scopes. Rules without scopes always match.
+        # path_scope restricts the rule to tool args whose paths live under
+        # one of the scopes. Rules without scopes always match. An args dict
+        # with no path-like strings does NOT match a path-restricted rule
+        # (issue #384): a scope-restricted rule must never broaden to
+        # pathless calls, mirroring the param_patterns principle.
         if not self.path_scope:
             return True
         paths = _paths_in_args(args)
         if not paths:
-            return True
+            return False
         for path in paths:
-            if any(str(path).startswith(scope) for scope in self.path_scope):
-                return True
+            for scope in self.path_scope:
+                # Boundary check (issue #384): /tmp/build must not match
+                # /tmp/build2 — exact match or a scope "/" prefix only.
+                p = str(path)
+                if p == scope or p.startswith(scope if scope.endswith("/") else scope + "/"):
+                    return True
         return False
 
     def matches_params(self, args: Any) -> bool:
@@ -748,6 +755,25 @@ class PermissionEngine:
                 except (TypeError, ValueError) as exc:
                     logger.warning("skip malformed rule in %s: %s", target, exc)
                     continue
+                # Issue #384: from_dict never validated action — a file rule
+                # with "action": "DENY" loaded inert (evaluate compares
+                # lowercase) and the deny intent silently became an allow.
+                # Normalize case; skip unknown actions loudly.
+                if rule.action not in _VALID_ACTIONS:
+                    lowered = str(rule.action or "").lower()
+                    if lowered in _VALID_ACTIONS:
+                        logger.warning(
+                            "normalized rule action %r -> %r in %s", rule.action, lowered, target
+                        )
+                        rule.action = lowered
+                    else:
+                        logger.warning(
+                            "skip rule with invalid action %r on tool=%r in %s",
+                            rule.action,
+                            rule.tool,
+                            target,
+                        )
+                        continue
                 self._rules_by_layer[rule.layer].append(rule)
                 count += 1
             logger.info("loaded %d rules from %s", count, target)
