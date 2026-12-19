@@ -170,3 +170,40 @@ def test_cache_creation_tokens_billed_issue_378_f5():
     assert total == 510, "cache-write tokens are billed input"
     assert cached == 0
     assert billable_prompt_tokens(usage) == 510
+
+
+@pytest.mark.asyncio
+async def test_two_calls_same_turn_keep_distinct_settlement_rows():
+    # Issue #400 item 1: a turn with two billable calls must produce two
+    # distinct settlement rows — turn_id is never used as the ledger key.
+    import json
+    import tempfile
+
+    from fusion_harness.post_llm_push import PostLlmDispatcher
+    from fusion_harness.telemetry_spool import TelemetrySpool
+
+    tmp = tempfile.mkdtemp()
+    spool = TelemetrySpool(tmp + "/spool.db")
+    dispatcher = PostLlmDispatcher(spool=spool)
+    dispatcher.subscribe(tmp + "/dead.sock")
+    funnel = LLMFunnel(post_llm_dispatcher=dispatcher)
+
+    class _TurnCtx:
+        session_id = "s1"
+        graph_id = "g1"
+        turn_id = "turn-1"
+
+    funnel.post_llm(
+        _TurnCtx(), "n", model="qwen3.5-4b-4bit", usage={"prompt_tokens": 12, "completion_tokens": 0}
+    )
+    funnel.post_llm(
+        _TurnCtx(), "n", model="qwen3.5-4b-4bit", usage={"prompt_tokens": 24, "completion_tokens": 0}
+    )
+    assert spool.size() == 2, "second call in the same turn must not overwrite the first"
+    bodies = [json.loads(bytes(b))["event"] for _, b in spool.due()]
+    metered = sorted(b["metered_tokens"] for b in bodies)
+    assert metered == [12, 24]
+    request_ids = [b["request_id"] for b in bodies]
+    assert len(set(request_ids)) == 2, "per-call settlement ids must be unique"
+    assert all("turn-1" in rid for rid in request_ids), "turn identity stays traceable"
+    spool.close()
