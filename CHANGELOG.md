@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.70.0
+version: 0.70.1
 updated: 2026-12-19
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,15 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.70.1 (2026-12-19)
+
+### Fixed
+
+- Audit hardening batch (PR #403, one commit per issue):
+  - Tool spill (#396): repeated spills of the same tool in one run reused a deterministic artifact path, so the second spill overwrote the first handle's bytes and cap-based prune deleted the shared path out from under the retained entry. Each spill now writes a uniquely suffixed artifact — every handle's content stays stable and retention can only delete what it prunes.
+  - Cache prefix oracle (#397): `prefix_regression_report` serialized history as `role:content` only, so `tool_calls` added or rewritten on an EARLIER assistant message and `reasoning_content` edits were invisible (`masked_ok=true` on a broken prefix). Messages now serialize canonically via `json.dumps(sort_keys)`, matching #357's tool-definition discipline.
+  - Replay caches (#398): `llm_replay_key` gains `call_options` and `tool_replay_key` gains `execute_options` — forwarded request options (temperature, tools, max_tokens, timeout_s) are part of cache identity, so different requests no longer replay one another. `with_replay` no longer records truncated (`finish_reason=length`) or parse-failed results — incomplete outcomes stay retryable instead of becoming permanent durable hits.
 
 ## 0.70.0 (2026-12-19)
 
