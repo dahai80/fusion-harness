@@ -7,14 +7,27 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.69.1
-updated: 2026-12-18
+version: 0.70.0
+updated: 2026-12-19
 owner: "@dahai"
 source_of_truth:
   - CHANGELOG.md
 ---
 
 # Changelog
+
+## 0.70.0 (2026-12-19)
+
+### Added
+
+- Shared harness UDS service (PR #399, issue #394): `service.start_unix_server` serves newline-delimited JSON-RPC 2.0 over Unix Domain Socket at `FUSION_HARNESS_SOCKET` (default `$FUSION_HOME/run/harness.sock`) with `hello` / `usage.query` / `gates.query` / `tool_admit` / `approval.resolve` methods and string error codes — the fusion-console v1.6 integration contract. `tool_admit` accepts console params (`tool`, `args`, `user`, `session_id`; legacy aliases kept) and returns `allowed` / `reason` / `blocked_by` / `needs_approval` / `approval_id`; L0 read-only tools allow, deny-list args deny, L2 dangerous tools return pending approval metadata with stable IDs. `gates.query` exposes pending fence approvals plus optional `gates_provider` records with session filtering. Contract: docs/contract.md section 51.
+
+### Fixed
+
+- Audit hardening batch (PR #399, one commit per issue):
+  - Session log (#393): `append_event` persists BEFORE committing to memory — a failed write no longer leaves the in-memory log ahead of the durable file (OSError propagates, handle reset for clean retry). `load()` preserves stored seq (non-monotonic records rejected) and partitions out foreign-session records instead of renumbering positionally and merging sessions. Payloads are deep-copied on intake and `events()` output — the frozen dataclass no longer shares mutable dicts with callers.
+  - Usage query (#394): `usage.query` rows carry `ts` + `session_id` alongside the legacy `timestamp` key, matching the console's `UsageRow` decoder (online rows previously showed zero timestamps).
+  - Resource lifetime (#395): `register()` rejects a duplicate live `pending_label` with `LifetimeError` instead of silently overwriting and orphaning the first create. Finite cancel before expiry is advisory only (`reclaimed_now=False`, `advisory_cancelled` flag, `sweep_expired()` owns the terminal transition) — cancel no longer fabricates reclamation ahead of the expiry owner.
 
 ## 0.69.1 (2026-12-18)
 
