@@ -149,10 +149,22 @@ def test_load_preserves_stored_seq_and_rejects_nonmonotonic(tmp_path):
     # #393: stored seq is preserved, not renumbered; non-monotonic rejected.
     target = tmp_path / "s1.jsonl"
     lines = [
-        {"seq": 5, "ts": 0.0, "type": "session_start", "payload": {}, "session_id": "s1",
-         "schema_version": SCHEMA_VERSION},
-        {"seq": 9, "ts": 1.0, "type": "message", "payload": {"role": "user"},
-         "session_id": "s1", "schema_version": SCHEMA_VERSION},
+        {
+            "seq": 5,
+            "ts": 0.0,
+            "type": "session_start",
+            "payload": {},
+            "session_id": "s1",
+            "schema_version": SCHEMA_VERSION,
+        },
+        {
+            "seq": 9,
+            "ts": 1.0,
+            "type": "message",
+            "payload": {"role": "user"},
+            "session_id": "s1",
+            "schema_version": SCHEMA_VERSION,
+        },
     ]
     target.write_text("\n".join(json.dumps(rec) for rec in lines) + "\n")
     log = SessionEventLog.load(target)
@@ -171,12 +183,30 @@ def test_load_partitions_foreign_session_records(tmp_path):
     # #393: foreign session records are skipped, not merged.
     target = tmp_path / "s1.jsonl"
     lines = [
-        {"seq": 1, "ts": 0.0, "type": "session_start", "payload": {}, "session_id": "s1",
-         "schema_version": SCHEMA_VERSION},
-        {"seq": 2, "ts": 1.0, "type": "message", "payload": {"role": "user"},
-         "session_id": "other", "schema_version": SCHEMA_VERSION},
-        {"seq": 3, "ts": 2.0, "type": "message", "payload": {"role": "assistant"},
-         "session_id": "s1", "schema_version": SCHEMA_VERSION},
+        {
+            "seq": 1,
+            "ts": 0.0,
+            "type": "session_start",
+            "payload": {},
+            "session_id": "s1",
+            "schema_version": SCHEMA_VERSION,
+        },
+        {
+            "seq": 2,
+            "ts": 1.0,
+            "type": "message",
+            "payload": {"role": "user"},
+            "session_id": "other",
+            "schema_version": SCHEMA_VERSION,
+        },
+        {
+            "seq": 3,
+            "ts": 2.0,
+            "type": "message",
+            "payload": {"role": "assistant"},
+            "session_id": "s1",
+            "schema_version": SCHEMA_VERSION,
+        },
     ]
     target.write_text("\n".join(json.dumps(rec) for rec in lines) + "\n")
     log = SessionEventLog.load(target)
