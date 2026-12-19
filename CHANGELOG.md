@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.70.1
+version: 0.70.2
 updated: 2026-12-19
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,16 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.70.2 (2026-12-19)
+
+### Fixed
+
+- Audit hardening batch (PR #410, one commit per issue):
+  - post_llm settlement (#400): `LLMFunnel.post_llm` mints a unique per-call settlement id when no explicit `request_id` exists — `turn_id` is no longer used as a ledger key, so two billable calls in one turn keep both cost rows across funnel spool and UDS ingest dedup. `PostLlmDispatcher` spool keys embed a per-dispatch sequence; spooled events carry a `{event, delivered}` envelope so replay resends only to endpoints that still need the body; replay with zero subscribers acknowledges nothing. `TelemetrySpool.update_body` records replay progress without resetting nack backoff.
+  - Artifact boundaries (#402): `ArtifactStore.artifact_path` rejects absolute refs and refs resolving outside the store root (`ArtifactRefError`); `tool_spill` and `policy_engine` re-wrap into their own typed errors. `scan_artifact` scans oversize subjects in full via bounded chunks with a 256-byte overlap — an injection past the old 256 KiB truncation cap no longer passes pre-load gates as clean; `parse_skill` blocks it at load.
+  - Handoff provenance (#405): `seal_ledger` / `open_ledger` wrap permission ledgers in an HMAC-SHA256 integrity envelope (constant-time compare); with a ledger key wired, `verify_spawn_brief` requires the sealed envelope and fails closed on missing, malformed, or tampered input — a caller-forged ledger plus matching claims no longer verifies. Unsealed callers keep existing behavior.
+  - Binder identities (#406): `NodeStateBinder` encodes `(run_id, node_id)` and `(run_id, node_id, event)` tuples as versioned canonical JSON (v2) instead of unescaped colon concatenation — distinct tuples no longer share checkpoint sessions (state overwrite) or side-effect receipts (at-most-once suppression). Legacy keys remain readable with a logged fallback so in-flight receipts still guard re-execution after upgrade.
 
 ## 0.70.1 (2026-12-19)
 
