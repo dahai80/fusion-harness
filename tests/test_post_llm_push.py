@@ -5,6 +5,7 @@ import json
 import socket
 import tempfile
 import threading
+import time
 
 import pytest
 
@@ -165,3 +166,102 @@ def test_no_spool_configured_does_not_raise():
     dispatcher.subscribe("/tmp/nope.sock")
     result = dispatcher.dispatch(_event())
     assert result["spooled"] is False, "no spool -> event dropped, no crash"
+
+
+def test_replay_with_no_subscribers_leaves_spool_untouched():
+    # Issue #400 item 2: replay with zero subscribers must not acknowledge
+    # undelivered events — they stay on disk for the returning subscriber.
+    tmp = tempfile.mkdtemp()
+    spool = TelemetrySpool(tmp + "/spool.db")
+    dispatcher = PostLlmDispatcher(spool=spool, push_timeout_sec=0.1)
+    dispatcher.subscribe(tmp + "/dead.sock")
+    dispatcher.dispatch(_event(request_id="r1"))
+    dispatcher.unsubscribe(tmp + "/dead.sock")
+    assert spool.size() == 1
+    assert dispatcher.replay() == 0
+    assert spool.size() == 1, "undelivered event must remain spooled"
+    listener = UdsListener(tmp + "/live.sock")
+    dispatcher.subscribe(tmp + "/live.sock")
+    replayed = dispatcher.replay()
+    deadline = 20
+    while not listener.received and deadline > 0:
+        time.sleep(0.1)
+        deadline -= 1
+    listener.stop()
+    assert replayed == 1 and spool.size() == 0
+    assert listener.received[0]["params"]["request_id"] == "r1"
+
+
+def test_partial_fanout_replay_skips_already_delivered():
+    # Issue #400 item 3: replay must not resend the event body to an
+    # endpoint that already received it during initial dispatch.
+    tmp = tempfile.mkdtemp()
+    spool = TelemetrySpool(tmp + "/spool.db")
+    listener_a = UdsListener(tmp + "/a.sock")
+    dispatcher = PostLlmDispatcher(spool=spool, push_timeout_sec=0.1)
+    dispatcher.subscribe(tmp + "/a.sock")
+    dispatcher.subscribe(tmp + "/b.sock")
+    dispatcher.dispatch(_event(request_id="r1"))
+    assert spool.size() == 1
+    a_after_dispatch = len(listener_a.received)
+    assert a_after_dispatch == 1
+    listener_b = UdsListener(tmp + "/b.sock")
+    replayed = dispatcher.replay()
+    deadline = 50
+    while not listener_b.received and deadline > 0:
+        time.sleep(0.1)
+        deadline -= 1
+    listener_a.stop()
+    listener_b.stop()
+    assert replayed == 1 and spool.size() == 0
+    assert len(listener_a.received) == a_after_dispatch, "no duplicate to live endpoint"
+    assert len(listener_b.received) == 1
+    assert listener_b.received[0]["params"]["request_id"] == "r1"
+
+
+def test_partial_fanout_persists_delivery_progress_across_failed_replays():
+    # Issue #400 item 3: a replay that still fails one endpoint records the
+    # successes so later replays keep skipping the delivered endpoint.
+    tmp = tempfile.mkdtemp()
+    spool = TelemetrySpool(tmp + "/spool.db")
+    listener_a = UdsListener(tmp + "/a.sock")
+    dispatcher = PostLlmDispatcher(spool=spool, push_timeout_sec=0.1)
+    dispatcher.subscribe(tmp + "/a.sock")
+    dispatcher.subscribe(tmp + "/b.sock")
+    dispatcher.dispatch(_event(request_id="r1"))
+    a_after_dispatch = len(listener_a.received)
+    assert dispatcher.replay() == 0
+    assert spool.size() == 1, "still-undelivered endpoint keeps the event spooled"
+    assert len(listener_a.received) == a_after_dispatch, "no duplicate on failed replay"
+    row = spool.conn.execute("SELECT body_bytes FROM telemetry_spool").fetchone()
+    stored = json.loads(bytes(row[0]))
+    assert stored["delivered"] == sorted([tmp + "/a.sock"]), "progress recorded"
+    # Release the nack backoff to simulate the next retry window.
+    spool.conn.execute("UPDATE telemetry_spool SET next_retry_at = 0")
+    spool.conn.commit()
+    listener_b = UdsListener(tmp + "/b.sock")
+    assert dispatcher.replay() == 1
+    deadline = 50
+    while not listener_b.received and deadline > 0:
+        time.sleep(0.1)
+        deadline -= 1
+    listener_a.stop()
+    listener_b.stop()
+    assert spool.size() == 0
+    assert len(listener_a.received) == a_after_dispatch
+    assert len(listener_b.received) == 1
+
+
+def test_distinct_dispatches_never_share_one_spool_row():
+    # Issue #400 item 1 (spool side): two dispatches with the same
+    # request_id must both survive — the spool key is unique per dispatch.
+    tmp = tempfile.mkdtemp()
+    spool = TelemetrySpool(tmp + "/spool.db")
+    dispatcher = PostLlmDispatcher(spool=spool, push_timeout_sec=0.1)
+    dispatcher.subscribe(tmp + "/dead.sock")
+    dispatcher.dispatch(_event(request_id="same-id", metered_tokens=12))
+    dispatcher.dispatch(_event(request_id="same-id", metered_tokens=24))
+    assert spool.size() == 2, "second dispatch must not overwrite the first"
+    metered = sorted(json.loads(bytes(b))["event"]["metered_tokens"] for _, b in spool.due())
+    assert metered == [12, 24]
+    spool.close()

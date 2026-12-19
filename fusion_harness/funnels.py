@@ -23,6 +23,7 @@ import logging
 import os
 import threading
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from enum import Enum
@@ -1123,10 +1124,20 @@ class LLMFunnel:
                 _, extracted_cached = CacheTelemetry._extract(usage)
                 cached = extracted_cached or int(usage.get("prompt_cached", 0) or 0)
                 event = build_post_llm_event(
+                    # Issue #400: the settlement key must be unique per
+                    # billable call. turn_id is not a per-request identity —
+                    # a turn can carry several billed calls, and a colliding
+                    # request_id makes the spool overwrite rows and the
+                    # ingest dedup drop them. Only an explicit request_id
+                    # is trusted; otherwise mint a per-call settlement ID.
                     request_id=str(
                         getattr(ctx, "request_id", "")
-                        or getattr(ctx, "turn_id", "")
-                        or "call-%d" % self.calls
+                        or "%s-%d-%s"
+                        % (
+                            str(getattr(ctx, "turn_id", "") or "call"),
+                            self.calls,
+                            uuid.uuid4().hex[:12],
+                        )
                     ),
                     provider=self.provider,
                     model=model,

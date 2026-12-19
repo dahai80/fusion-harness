@@ -25,6 +25,10 @@ class WorkerDelivery:
     summary: str
 
 
+class ArtifactRefError(ValueError):
+    """Ref is absolute or escapes the store root (issue #402)."""
+
+
 class ArtifactStore:
     """Writes full worker outputs to <root>/<run_id>/ artifacts and returns
     lightweight references for the brain transcript."""
@@ -46,7 +50,17 @@ class ArtifactStore:
         return ref
 
     def artifact_path(self, ref: str) -> str:
-        return os.path.join(self.root_dir, ref)
+        # Issue #402: refs must stay inside the store root. Absolute refs
+        # would replace the root entirely and parent-traversing refs would
+        # escape it — both reads and diffs resolve through this boundary.
+        if not ref or os.path.isabs(ref):
+            raise ArtifactRefError("invalid artifact ref: %r" % (ref,))
+        root = os.path.realpath(self.root_dir)
+        full = os.path.realpath(os.path.join(root, ref))
+        if full != root and not full.startswith(root + os.sep):
+            logger.warning("artifact ref rejected (escapes store root): %s", ref)
+            raise ArtifactRefError("artifact ref escapes store root: %r" % (ref,))
+        return full
 
 
 def default_summarize(content: str, output_format: str = "", max_chars: int = 1200) -> str:

@@ -174,3 +174,30 @@ def test_flush_failure_requeues_not_lost_issue_373():
     # Now a replay is a real dedup.
     r3 = server.ingest_post_llm(_event("req-flaky"))
     assert r3["deduped"] is True
+
+
+def test_two_distinct_events_same_turn_both_reach_ledger():
+    # Issue #400 item 1 (ingest side): two distinct per-call settlement ids
+    # must both be buffered and flushed — dedup only fires on true replays.
+    import tempfile
+
+    db_path = tempfile.mkdtemp() + "/usage.db"
+    ledger = UsageLedger(db_path)
+    server = UdsIngestServer(
+        socket_path=tempfile.mkdtemp() + "/x.sock", ledger=ledger, batch_size=8
+    )
+
+    def _call(rid, metered):
+        ev = _event(rid, metered=metered)
+        ev["completion_tokens"] = 0
+        return server.ingest_post_llm(ev)
+
+    r1 = _call("turn-1-1-aaaa", 12)
+    r2 = _call("turn-1-2-bbbb", 24)
+    assert r1["deduped"] is False and r2["deduped"] is False
+    assert server.stats.deduped == 0
+    assert server.flush() == 2, "both events flushed to the ledger"
+    assert ledger.query()["rows"], "flush wrote both rows"
+    tokens_in = sorted(row["tokens_in"] for row in ledger.query()["rows"])
+    assert tokens_in == [12, 24]
+    ledger.close()

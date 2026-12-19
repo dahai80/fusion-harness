@@ -5,7 +5,7 @@ import tempfile
 
 import pytest
 
-from fusion_harness.artifact_channel import ArtifactStore, ArtifactTools
+from fusion_harness.artifact_channel import ArtifactRefError, ArtifactStore, ArtifactTools
 from fusion_harness.trajectory import (
     EVENTS,
     TrajectoryReader,
@@ -193,3 +193,38 @@ class TestLegacyAdapters:
         rec = TrajectoryReader(path).read_all()[0]
         assert rec.run_id == "run-z"
         assert rec.status == "success"
+
+
+class TestRefConfinement:
+    # Issue #402: refs must never resolve outside the store root.
+
+    def test_absolute_and_traversal_refs_rejected(self):
+        import os
+
+        store = ArtifactStore(tempfile.mkdtemp(prefix="k3-escape-"))
+        outside = os.path.join(store.root_dir, "..", "outside.txt")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("outside sentinel")
+        for bad in ("../outside.txt", os.path.join(store.root_dir, "outside.txt"), ""):
+            with pytest.raises(ArtifactRefError):
+                store.artifact_path(bad)
+
+    def test_read_and_diff_go_through_the_boundary(self):
+        import os
+
+        tools = ArtifactTools(ArtifactStore(tempfile.mkdtemp(prefix="k3-escape-")))
+        outside = os.path.join(tools.store.root_dir, "..", "outside.txt")
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write("outside sentinel")
+        for bad in ("../outside.txt", os.path.join(tools.store.root_dir, "outside.txt")):
+            with pytest.raises(ArtifactRefError):
+                tools.read(bad)
+            with pytest.raises(ArtifactRefError):
+                tools.diff(bad, bad)
+
+    def test_valid_refs_still_roundtrip(self):
+        store = ArtifactStore(tempfile.mkdtemp(prefix="k3-confine-"))
+        tools = ArtifactTools(store)
+        ref = store.write_artifact("run1", "worker", "hello")
+        assert tools.read(ref) == "hello"
+        assert tools.diff(ref, ref) == ""

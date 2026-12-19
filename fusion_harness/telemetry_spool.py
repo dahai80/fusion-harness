@@ -96,6 +96,19 @@ class TelemetrySpool:
         with self.conn:
             self.conn.execute("DELETE FROM telemetry_spool WHERE event_id = ?", (event_id,))
 
+    def update_body(self, event_id: str, body_bytes: bytes) -> bool:
+        """Replace the stored body without resetting attempts/backoff
+        (issue #400: replay progress must not erase retry history)."""
+        with self.conn:
+            cur = self.conn.execute(
+                "UPDATE telemetry_spool SET body_bytes = ? WHERE event_id = ?",
+                (sqlite3.Binary(body_bytes), event_id),
+            )
+            if cur.rowcount:
+                return True
+        logger.warning("spool update_body missed event %s", event_id)
+        return False
+
     def nack(self, event_id: str, retry_after_sec: Optional[float] = None) -> bool:
         """Record a failed attempt; schedules the next retry with exponential
         backoff (30s→60s→…→1h cap) unless Retry-After says otherwise. Returns

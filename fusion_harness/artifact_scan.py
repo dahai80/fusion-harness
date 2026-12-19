@@ -113,9 +113,14 @@ def _prefilter(rule_name: str, lowered: str) -> bool:
 
 
 # Issue #92: input-size cap before matching — with the fixed pattern set,
-# scan cost is bounded O(MAX_SCAN_INPUT_BYTES) per artifact regardless of
+# scan cost is bounded O(MAX_SCAN_INPUT_BYTES) per chunk regardless of
 # subject content (ReDoS defense alongside tests/test_regex_hardening.py).
 MAX_SCAN_INPUT_BYTES = 262144
+
+# Issue #402: oversize subjects are scanned in full via bounded chunks.
+# The overlap covers matches straddling a chunk boundary (the longest
+# pattern prefix window is ~80 chars; 256 leaves headroom).
+SCAN_CHUNK_OVERLAP_BYTES = 256
 
 
 @dataclass
@@ -132,37 +137,52 @@ class ScanReport:
 def scan_artifact(text: str, source: str = "", kind: str = "memory") -> ScanReport:
     """Single-pass regex scan of an artifact about to be loaded into a
     prompt or written to memory. Never raises; findings carry an English
-    rule name + bounded excerpt for operator review. Issue #92: subjects
-    over MAX_SCAN_INPUT_BYTES are truncated before matching (bounded
-    scan cost) with a loud meta finding — oversize alone never silently
-    skips the gate."""
+    rule name + bounded excerpt for operator review. Issue #92: matching
+    runs on chunks of at most MAX_SCAN_INPUT_BYTES (bounded scan cost).
+    Issue #402: oversize subjects are scanned in full — chunked with
+    overlap so boundary-straddling injections cannot hide past the cap;
+    an unscanned tail is never reported as clean."""
     findings: List[Dict[str, Any]] = []
     if not text:
         return ScanReport(clean=True, source=source, kind=kind)
-    if len(text) > MAX_SCAN_INPUT_BYTES:
-        logger.warning(
-            "artifact scan input truncated len=%d cap=%d source=%s",
-            len(text),
+    total = len(text)
+    if total > MAX_SCAN_INPUT_BYTES:
+        chunks = -(-total // MAX_SCAN_INPUT_BYTES)
+        logger.info(
+            "artifact scan oversize, chunked len=%d cap=%d chunks=%d source=%s",
+            total,
             MAX_SCAN_INPUT_BYTES,
+            chunks,
             source,
         )
         findings.append(
             {
                 "rule": "input_truncated",
                 "severity": "info",
-                "excerpt": "subject exceeded scan cap; tail not scanned",
+                "excerpt": "subject oversize; scanned in full via %d bounded chunks" % chunks,
             }
         )
-        text = text[:MAX_SCAN_INPUT_BYTES]
-    lowered = text.lower()
-    for rule, pattern in ALL_RULES:
-        if not _prefilter(rule, lowered):
-            continue
-        match = pattern.search(text)
-        if match:
-            start = max(0, match.start() - 20)
-            excerpt = text[start : match.end() + 20].replace("\n", " ")
-            findings.append({"rule": rule, "severity": "high", "excerpt": excerpt[:120]})
+    seen: set = set()
+    offset = 0
+    while offset < total:
+        start = max(0, offset - SCAN_CHUNK_OVERLAP_BYTES) if offset else 0
+        chunk = text[start : offset + MAX_SCAN_INPUT_BYTES]
+        lowered = chunk.lower()
+        for rule, pattern in ALL_RULES:
+            if not _prefilter(rule, lowered):
+                continue
+            match = pattern.search(chunk)
+            if match:
+                abs_start = start + match.start()
+                if (rule, abs_start) in seen:
+                    continue
+                seen.add((rule, abs_start))
+                excerpt_at = max(0, match.start() - 20)
+                excerpt = chunk[excerpt_at : match.end() + 20].replace("\n", " ")
+                findings.append({"rule": rule, "severity": "high", "excerpt": excerpt[:120]})
+        if offset + MAX_SCAN_INPUT_BYTES >= total:
+            break
+        offset += MAX_SCAN_INPUT_BYTES
     if findings:
         logger.warning(
             "artifact scan flagged source=%s kind=%s rules=%s",

@@ -170,14 +170,23 @@ class PostLlmDispatcher:
     def subscriber_count(self) -> int:
         return len(self._subscribers)
 
+    # Issue #400: fan-out delivery is tracked per subscriber. Spooled
+    # events carry a delivery envelope ({event, delivered}) listing the
+    # endpoints that already received the body, so replay retries only
+    # the endpoints that still need it — successful endpoints never get
+    # duplicate copies. Spool keys embed a per-dispatch sequence so two
+    # distinct calls can never collapse onto one spool row.
+    _KEY_SEP = "\x1f"
+
     def _spool_key(self, event: PostLlmEvent) -> str:
-        return "%s:%s" % (SPOOL_PREFIX, event.request_id)
+        self._seq += 1
+        return self._KEY_SEP.join((SPOOL_PREFIX, event.request_id, str(self._seq)))
 
     def dispatch(self, event: PostLlmEvent) -> Dict[str, Any]:
         """Push to every subscriber. Never raises — a failed push lands in
-        the spool for replay. Returns {pushed: [endpoints], spooled: bool}."""
+        the spool with the successful endpoints recorded as already
+        delivered. Returns {pushed: [endpoints], spooled: bool}."""
         payload = event.to_payload()
-        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         pushed: List[str] = []
         failed = False
         self.prune_expired()
@@ -190,26 +199,50 @@ class PostLlmDispatcher:
                 logger.warning("post_llm push to %s failed: %s", endpoint, exc)
                 failed = True
         if failed and self.spool is not None:
-            self.spool.push(self._spool_key(event), body)
+            envelope = json.dumps(
+                {"event": payload, "delivered": pushed},
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            self.spool.push(self._spool_key(event), envelope)
         return {"pushed": pushed, "spooled": failed and self.spool is not None}
 
     def replay(self, max_batch: int = 20) -> int:
         """Replay spooled events to current subscribers in FIFO order; each
-        replayed event is pushed fresh (no cached socket)."""
+        replayed event is pushed fresh (no cached socket). Issue #400: with
+        no subscribers nothing is delivered, so nothing is acknowledged —
+        spooled events stay on disk until a subscriber registers."""
         if self.spool is None:
+            return 0
+        if not self._subscribers:
             return 0
         replayed = 0
         for event_id, body in self.spool.due()[:max_batch]:
+            delivered: set = set()
             try:
-                payload = json.loads(body)
+                raw = json.loads(body)
             except (ValueError, UnicodeDecodeError) as exc:
                 logger.error("spool replay decode failed for %s: %s", event_id, exc)
                 self.spool.ack(event_id)
                 continue
+            if isinstance(raw, dict) and "event" in raw and "delivered" in raw:
+                payload = raw["event"]
+                delivered = set(raw["delivered"])
+            else:
+                # Legacy row (pre-#400 raw payload): fan out to all
+                # current subscribers, best effort.
+                payload = raw
+            targets = [e for e in list(self._subscribers) if e not in delivered]
+            if not targets:
+                # Every registered subscriber already has this event.
+                self.spool.ack(event_id)
+                replayed += 1
+                continue
             ok = True
-            for endpoint in list(self._subscribers):
+            for endpoint in targets:
                 try:
                     _uds_send(endpoint, payload, self.push_timeout_sec)
+                    delivered.add(endpoint)
                 except Exception as exc:  # noqa: BLE001 - replay is best-effort
                     logger.warning("spool replay to %s failed: %s", endpoint, exc)
                     ok = False
@@ -217,5 +250,13 @@ class PostLlmDispatcher:
                 self.spool.ack(event_id)
                 replayed += 1
             else:
+                # Record progress so already-delivered endpoints are not
+                # re-sent on the next replay attempt.
+                envelope = json.dumps(
+                    {"event": payload, "delivered": sorted(delivered)},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+                self.spool.update_body(event_id, envelope)
                 self.spool.nack(event_id)
         return replayed
