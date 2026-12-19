@@ -10,7 +10,11 @@ no new transport. The engine records every evaluate() outcome, so an
 honest handoff costs only the replay pass.
 """
 
+import hashlib
+import hmac
+import json
 import logging
+import time
 from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
@@ -72,13 +76,74 @@ def claims_for_transport(claims: list) -> dict:
     return {"handoff_claims": list(claims or [])}
 
 
-def verify_spawn_brief(brief) -> HandoffVerification:
+def _canonical(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
+
+
+def _envelope_mac(envelope: dict, key) -> str:
+    payload = {
+        "ledger": envelope.get("ledger"),
+        "sender": envelope.get("sender", ""),
+        "issued_at": envelope.get("issued_at", 0),
+    }
+    key_bytes = key.encode("utf-8") if isinstance(key, str) else bytes(key)
+    return hmac.new(key_bytes, _canonical(payload), hashlib.sha256).hexdigest()
+
+
+def seal_ledger(ledger: list, key, sender: str = "") -> dict:
+    """Wrap a ledger segment in an HMAC-SHA256 integrity envelope so a
+    receiver can verify provenance independently of the brief's editable
+    metadata (issue #405: a caller-forged ledger must not verify)."""
+    envelope = {
+        "algorithm": "hmac-sha256",
+        "ledger": list(ledger or []),
+        "sender": str(sender or ""),
+        "issued_at": time.time(),
+    }
+    envelope["mac"] = _envelope_mac(envelope, key)
+    return envelope
+
+
+def open_ledger(envelope, key) -> list:
+    """Verify a sealed ledger envelope; returns the ledger on success,
+    raises HandoffVerifyError on tampering or malformed input."""
+    if not isinstance(envelope, dict) or "ledger" not in envelope or "mac" not in envelope:
+        raise HandoffVerifyError("malformed ledger envelope")
+    expected = _envelope_mac(envelope, key)
+    if not hmac.compare_digest(expected, str(envelope.get("mac", ""))):
+        logger.warning("ledger envelope integrity check failed — possible forgery")
+        raise HandoffVerifyError("ledger envelope integrity check failed")
+    ledger = envelope["ledger"]
+    if not isinstance(ledger, list):
+        raise HandoffVerifyError("ledger envelope must carry a list")
+    return ledger
+
+
+def verify_spawn_brief(brief, ledger_key=None) -> HandoffVerification:
     """Receiver side for SpawnBrief-style metadata: both the ledger and
     the claims ride in brief.metadata; missing either is a failure, not
-    a silent accept."""
+    a silent accept. Issue #405: with a ledger_key wired, the ledger must
+    arrive inside an integrity-sealed envelope (seal_ledger) — an
+    unsealed or tampered ledger fails closed instead of trusting
+    caller-authored metadata."""
     metadata = getattr(brief, "metadata", None) or {}
-    ledger = metadata.get("permission_ledger")
     claims = metadata.get("handoff_claims")
+    if ledger_key is not None:
+        envelope = metadata.get("permission_ledger_sealed")
+        if envelope is None:
+            logger.warning("sealed ledger required but missing — verification fails")
+            return HandoffVerification(ok=False, failures=[{"reason": "missing sealed ledger"}])
+        try:
+            ledger = open_ledger(envelope, ledger_key)
+        except HandoffVerifyError as exc:
+            return HandoffVerification(ok=False, failures=[{"reason": str(exc)}])
+        if claims is None:
+            logger.warning("handoff payload missing ledger or claims — verification fails")
+            return HandoffVerification(ok=False, failures=[{"reason": "missing ledger or claims"}])
+        return verify_handoff(claims, ledger)
+    ledger = metadata.get("permission_ledger")
     if ledger is None or claims is None:
         logger.warning("handoff payload missing ledger or claims — verification fails")
         return HandoffVerification(ok=False, failures=[{"reason": "missing ledger or claims"}])
@@ -90,6 +155,8 @@ __all__ = [
     "HandoffVerification",
     "claims_for_transport",
     "ledger_for_transport",
+    "open_ledger",
+    "seal_ledger",
     "verify_handoff",
     "verify_spawn_brief",
 ]
