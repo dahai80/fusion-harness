@@ -124,3 +124,89 @@ def test_replay_preserves_unknown_event_type():
     state = log.replay()
     assert state.event_count == 2
     assert state.messages == []
+
+
+def test_failed_persist_does_not_commit_memory(tmp_path, monkeypatch):
+    # #393: a failed write must not advance the in-memory log.
+    log = _log(tmp_path)
+    log.append("session_start", {})
+
+    def boom(event):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(log, "_persist", boom)
+    with pytest.raises(OSError, match="disk full"):
+        log.append("message", {"role": "user", "content": "x"})
+    assert len(log.events()) == 1
+    assert log._next_seq == 2
+    monkeypatch.undo()
+    log.append("message", {"role": "user", "content": "x"})
+    assert len(log.events()) == 2
+    log.close()
+
+
+def test_load_preserves_stored_seq_and_rejects_nonmonotonic(tmp_path):
+    # #393: stored seq is preserved, not renumbered; non-monotonic rejected.
+    target = tmp_path / "s1.jsonl"
+    lines = [
+        {"seq": 5, "ts": 0.0, "type": "session_start", "payload": {}, "session_id": "s1",
+         "schema_version": SCHEMA_VERSION},
+        {"seq": 9, "ts": 1.0, "type": "message", "payload": {"role": "user"},
+         "session_id": "s1", "schema_version": SCHEMA_VERSION},
+    ]
+    target.write_text("\n".join(json.dumps(rec) for rec in lines) + "\n")
+    log = SessionEventLog.load(target)
+    assert [e.seq for e in log.events()] == [5, 9]
+    assert log._next_seq == 10
+    bad = tmp_path / "s2.jsonl"
+    lines[1]["seq"] = 3
+    lines[1]["session_id"] = "s2"
+    lines[0]["session_id"] = "s2"
+    bad.write_text("\n".join(json.dumps(rec) for rec in lines) + "\n")
+    with pytest.raises(LogSchemaError, match="non-monotonic"):
+        SessionEventLog.load(bad)
+
+
+def test_load_partitions_foreign_session_records(tmp_path):
+    # #393: foreign session records are skipped, not merged.
+    target = tmp_path / "s1.jsonl"
+    lines = [
+        {"seq": 1, "ts": 0.0, "type": "session_start", "payload": {}, "session_id": "s1",
+         "schema_version": SCHEMA_VERSION},
+        {"seq": 2, "ts": 1.0, "type": "message", "payload": {"role": "user"},
+         "session_id": "other", "schema_version": SCHEMA_VERSION},
+        {"seq": 3, "ts": 2.0, "type": "message", "payload": {"role": "assistant"},
+         "session_id": "s1", "schema_version": SCHEMA_VERSION},
+    ]
+    target.write_text("\n".join(json.dumps(rec) for rec in lines) + "\n")
+    log = SessionEventLog.load(target)
+    assert [e.seq for e in log.events()] == [1, 3]
+    assert all(e.session_id == "s1" for e in log.events())
+
+
+def test_payload_mutation_after_append_does_not_rewrite_log(tmp_path):
+    # #393: frozen dataclass + mutable payload — deep-copy both directions.
+    log = _log(tmp_path)
+    payload = {"nested": {"items": [1, 2]}}
+    log.append("message", payload)
+    payload["nested"]["items"].append(3)
+    payload["injected"] = True
+    stored = log.events()[0]
+    assert stored.payload == {"nested": {"items": [1, 2]}}
+    stored.payload["nested"]["items"].append(99)
+    assert log.events()[0].payload == {"nested": {"items": [1, 2]}}
+    log.close()
+    reloaded = SessionEventLog.load(tmp_path / "s1.jsonl")
+    assert reloaded.events()[0].payload == {"nested": {"items": [1, 2]}}
+
+
+def test_append_event_rejects_foreign_session_id(tmp_path):
+    log = _log(tmp_path)
+    from fusion_harness.session_log import SessionEvent
+
+    foreign = SessionEvent(
+        seq=log._next_seq, ts=0.0, type="session_start", payload={}, session_id="other"
+    )
+    with pytest.raises(LogSchemaError, match="foreign session_id"):
+        log.append_event(foreign)
+    log.close()
