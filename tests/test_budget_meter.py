@@ -194,10 +194,16 @@ async def test_two_calls_same_turn_keep_distinct_settlement_rows():
         turn_id = "turn-1"
 
     funnel.post_llm(
-        _TurnCtx(), "n", model="qwen3.5-4b-4bit", usage={"prompt_tokens": 12, "completion_tokens": 0}
+        _TurnCtx(),
+        "n",
+        model="qwen3.5-4b-4bit",
+        usage={"prompt_tokens": 12, "completion_tokens": 0},
     )
     funnel.post_llm(
-        _TurnCtx(), "n", model="qwen3.5-4b-4bit", usage={"prompt_tokens": 24, "completion_tokens": 0}
+        _TurnCtx(),
+        "n",
+        model="qwen3.5-4b-4bit",
+        usage={"prompt_tokens": 24, "completion_tokens": 0},
     )
     assert spool.size() == 2, "second call in the same turn must not overwrite the first"
     bodies = [json.loads(bytes(b))["event"] for _, b in spool.due()]

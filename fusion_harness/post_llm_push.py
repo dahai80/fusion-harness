@@ -187,7 +187,6 @@ class PostLlmDispatcher:
         the spool with the successful endpoints recorded as already
         delivered. Returns {pushed: [endpoints], spooled: bool}."""
         payload = event.to_payload()
-        body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         pushed: List[str] = []
         failed = False
         self.prune_expired()

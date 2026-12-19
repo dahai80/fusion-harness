@@ -107,9 +107,9 @@ class NodeStateBinder:
         return result, replayed
 
     def has_emitted(self, node_id: str, event: str) -> bool:
-        return self.outbox.has_receipt(self._receipt_key(node_id, event)) or self.outbox.has_receipt(
-            _legacy_receipt_key(node_id, event, self.run_id)
-        )
+        return self.outbox.has_receipt(
+            self._receipt_key(node_id, event)
+        ) or self.outbox.has_receipt(_legacy_receipt_key(node_id, event, self.run_id))
 
 
 def bind_node_state(store: CheckpointStore, outbox: OutboxStore, run_id: str) -> NodeStateBinder:

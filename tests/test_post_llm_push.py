@@ -262,8 +262,6 @@ def test_distinct_dispatches_never_share_one_spool_row():
     dispatcher.dispatch(_event(request_id="same-id", metered_tokens=12))
     dispatcher.dispatch(_event(request_id="same-id", metered_tokens=24))
     assert spool.size() == 2, "second dispatch must not overwrite the first"
-    metered = sorted(
-        json.loads(bytes(b))["event"]["metered_tokens"] for _, b in spool.due()
-    )
+    metered = sorted(json.loads(bytes(b))["event"]["metered_tokens"] for _, b in spool.due())
     assert metered == [12, 24]
     spool.close()

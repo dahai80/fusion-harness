@@ -183,7 +183,9 @@ def test_two_distinct_events_same_turn_both_reach_ledger():
 
     db_path = tempfile.mkdtemp() + "/usage.db"
     ledger = UsageLedger(db_path)
-    server = UdsIngestServer(socket_path=tempfile.mkdtemp() + "/x.sock", ledger=ledger, batch_size=8)
+    server = UdsIngestServer(
+        socket_path=tempfile.mkdtemp() + "/x.sock", ledger=ledger, batch_size=8
+    )
 
     def _call(rid, metered):
         ev = _event(rid, metered=metered)
