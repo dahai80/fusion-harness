@@ -53,6 +53,7 @@ class ResourceRecord:
     pending_label: str = ""
     reclaimed: bool = False
     handoff: str = ""
+    advisory_cancelled: bool = False
 
     def __post_init__(self) -> None:
         if self.lifetime_class not in LIFETIME_CLASSES:
@@ -104,6 +105,13 @@ class ResourceRegistry:
             pending_label=pending_label or ("" if resource_id else "unlabeled"),
         )
         if pending_label and not resource_id:
+            existing = self._pending.get(pending_label)
+            if existing is not None and not existing.reclaimed:
+                raise LifetimeError(
+                    "duplicate live pending_label %r: first create %s is still pending — "
+                    "resolve or cancel it before reusing the label"
+                    % (pending_label, existing.resource_id)
+                )
             self._pending[pending_label] = rec
         self._resources[rid] = rec
         logger.info(
@@ -148,11 +156,18 @@ class ResourceRegistry:
 
     def _settle(self, rec: ResourceRecord, handoff_to: str) -> OwnershipDecision:
         if rec.lifetime_class == FINITE:
-            rec.reclaimed = True
+            # Advisory cancel (#395): expiry is the reclamation owner, so the
+            # cancel must not fabricate a terminal transition. Mark advisory
+            # and let sweep_expired() perform the actual reclamation.
+            now = self.now_fn()
+            already_expired = rec.expiry_at is not None and now >= rec.expiry_at
+            if already_expired:
+                rec.reclaimed = True
+            rec.advisory_cancelled = True
             d = OwnershipDecision(
                 rec.resource_id,
                 "expiry",
-                True,
+                already_expired,
                 "finite resource: expiry at %s reclaims; cancel is advisory" % (rec.expiry_at,),
             )
         elif handoff_to:
