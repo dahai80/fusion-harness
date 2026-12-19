@@ -118,3 +118,29 @@ def test_spill_write_failure_degrades_to_passthrough(spill, monkeypatch):
     result = spill.maybe_spill("run1", "t", "E" * 5000)
     assert result["spilled"] is False
     assert "spill_error" in result
+
+
+def test_repeated_spills_keep_distinct_handles_and_content(spill):
+    # #396: second spill must not overwrite the first handle's bytes.
+    first = spill.maybe_spill("run1", "read_file", "A" * 5000)
+    second = spill.maybe_spill("run1", "read_file", "B" * 5000)
+    assert first["ref"] != second["ref"]
+    assert spill.read(first["ref"], max_bytes=16) == "A" * 16
+    assert spill.read(second["ref"], max_bytes=16) == "B" * 16
+    assert spill.grep(first["ref"], "^A+$")
+    assert spill.run_telemetry("run1")["spill_count"] == 2
+
+
+def test_cap_prune_never_deletes_retained_handle_content(tmp_path):
+    # #396: with unique refs, pruning the older entry leaves the newest
+    # handle fully readable.
+    store = ArtifactStore(str(tmp_path / "artifacts"))
+    spill = ToolOutputSpill(store, max_in_context_bytes=1000, max_spills=1)
+    first = spill.maybe_spill("run1", "read_file", "A" * 5000)
+    second = spill.maybe_spill("run1", "read_file", "B" * 5000)
+    pruned = spill.prune()
+    assert pruned == 1
+    assert spill.spills[0]["ref"] == second["ref"]
+    assert spill.read(second["ref"], max_bytes=16) == "B" * 16
+    with pytest.raises(SpillError):
+        spill.read(first["ref"], max_bytes=16)
