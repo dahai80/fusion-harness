@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 
 from fusion_harness.artifact_channel import ArtifactStore
@@ -64,7 +65,12 @@ class ToolOutputSpill:
         if len(text.encode("utf-8")) <= self.max_in_context_bytes:
             return {"spilled": False, "output": output}
         try:
-            ref = self.store.write_artifact(run_id, "spill_%s" % _safe(tool_name), text)
+            # Unique per spill (#396): a deterministic per-tool name let the
+            # second spill overwrite the first handle's bytes, and cap-based
+            # prune deleted the shared path out from under the retained
+            # entry. A unique suffix keeps every handle's content stable.
+            artifact_name = "spill_%s_%s" % (_safe(tool_name), uuid.uuid4().hex[:12])
+            ref = self.store.write_artifact(run_id, artifact_name, text)
         except OSError as exc:
             logger.warning(
                 "spill write failed run=%s tool=%s: %s — passing through", run_id, tool_name, exc

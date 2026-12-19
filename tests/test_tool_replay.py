@@ -191,3 +191,50 @@ def test_exception_not_recorded():
         pass
     assert cache.stats()["entries"] == 0
     cache.close()
+
+
+def test_execute_options_are_cache_identity():
+    # #398: forwarded executor kwargs (timeout_s etc.) must key the cache.
+    cache = ToolReplayCache()
+    execute = _Counter()
+    r1 = asyncio.run(
+        with_tool_replay(
+            cache,
+            execute,
+            tool_name="web_search",
+            args={"q": "x"},
+            node_label="n1",
+            readonly_tools=["web_search"],
+            timeout_s=1,
+        )
+    )
+    assert r1["replayed"] is not True
+    r2 = asyncio.run(
+        with_tool_replay(
+            cache,
+            execute,
+            tool_name="web_search",
+            args={"q": "x"},
+            node_label="n1",
+            readonly_tools=["web_search"],
+            timeout_s=2,
+        )
+    )
+    assert r2["replayed"] is not True
+    assert execute.calls == 2
+    r3 = asyncio.run(
+        with_tool_replay(
+            cache,
+            execute,
+            tool_name="web_search",
+            args={"q": "x"},
+            node_label="n1",
+            readonly_tools=["web_search"],
+            timeout_s=1,
+        )
+    )
+    assert r3["replayed"] is True
+    assert execute.calls == 2
+    assert tool_replay_key(
+        tool_name="t", args={}, execute_options={"timeout_s": 1}
+    ) != tool_replay_key(tool_name="t", args={}, execute_options={"timeout_s": 2})

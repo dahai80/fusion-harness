@@ -33,10 +33,19 @@ def tool_replay_key(
     tool_name: str = "",
     args: Optional[Dict[str, Any]] = None,
     node_label: str = "",
+    execute_options: Optional[Dict[str, Any]] = None,
 ) -> str:
     # canonical dump: dict key order must not change the identity
+    # Execute options are call identity (#398): forwarding timeout_s etc.
+    # to the executor while excluding them from the key aliased different
+    # invocations into one replay hit.
     payload = json.dumps(
-        {"tool": tool_name, "node": node_label, "args": dict(args or {})},
+        {
+            "tool": tool_name,
+            "node": node_label,
+            "args": dict(args or {}),
+            "options": dict(execute_options or {}),
+        },
         ensure_ascii=False,
         sort_keys=True,
         default=str,
@@ -146,7 +155,9 @@ async def with_tool_replay(
     are not recorded — the next attempt runs the tool again."""
     if classify_tool(tool_name, readonly_tools) != "pure":
         return await execute(**execute_kwargs)
-    key = tool_replay_key(tool_name=tool_name, args=args, node_label=node_label)
+    key = tool_replay_key(
+        tool_name=tool_name, args=args, node_label=node_label, execute_options=execute_kwargs
+    )
     hit = cache.lookup(key, node_label=node_label, tool_name=tool_name)
     if hit is not None:
         if on_hit is not None:

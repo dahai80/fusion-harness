@@ -136,7 +136,12 @@ def prefix_regression_report(
             # mid-session tool mutations were invisible to the oracle.
             parts.append("%s=%s" % (name, json.dumps(tool, sort_keys=True)))
         for msg in req.get("history") or []:
-            parts.append("%s:%s" % (msg.get("role", ""), msg.get("content", "")))
+            # Issue #397: role+content alone is blind to provider-bound
+            # fields — tool_calls added/rewritten on an EARLIER assistant
+            # message, or reasoning_content edits, change the request bytes
+            # without changing the rendered prefix. Serialize the full
+            # message canonically (same discipline as #357 for tools).
+            parts.append(json.dumps(msg, sort_keys=True, default=str))
         return "\n".join(parts)
 
     unstable_turns: List[int] = []

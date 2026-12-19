@@ -147,3 +147,59 @@ def test_provider_shapes_stable_session_passes():
         turn["tools"] = openai_tools
     report = prefix_regression_report(session, openai_tools, ["read_file"])
     assert report["unstable_turns"] == [], report["unstable_reasons"]
+
+
+def test_rewritten_tool_call_arguments_flagged():
+    # #397: rewriting an earlier assistant tool_call's arguments changes
+    # the provider-bound prefix — oracle must flag it.
+    session = _append_only_session()
+    history = list(session[0]["history"]) + [
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "function": {"name": "read_file", "arguments": '{"path": "/etc/hosts"}'},
+                }
+            ],
+        }
+    ]
+    turn_a = _turn("sys", history)
+    import copy
+
+    rewritten = copy.deepcopy(history)
+    rewritten[-1]["tool_calls"][0]["function"]["arguments"] = '{"path": "/etc/shadow"}'
+    rewritten.append({"role": "tool", "content": "data"})
+    turn_b = _turn("sys", rewritten)
+    report = prefix_regression_report([turn_a, turn_b], [], ["read_file"])
+    assert report["unstable_turns"] == [1], report
+    assert report["masked_ok"] is False
+
+
+def test_tool_calls_added_to_earlier_assistant_message_flagged():
+    # #397: adding tool_calls where none existed must not pass masked_ok.
+    history = [{"role": "assistant", "content": "reading"}]
+    turn_a = _turn("sys", history)
+    import copy
+
+    extended = copy.deepcopy(history)
+    extended[0]["tool_calls"] = [{"id": "c1", "function": {"name": "read_file", "arguments": "{}"}}]
+    extended.append({"role": "tool", "content": "data"})
+    turn_b = _turn("sys", extended)
+    report = prefix_regression_report([turn_a, turn_b], [], ["read_file"])
+    assert report["unstable_turns"] == [1], report
+
+
+def test_reasoning_content_rewrite_flagged():
+    # #397: provider-bound reasoning_content is part of request bytes.
+    history = [{"role": "assistant", "content": "a", "reasoning_content": "old reasoning"}]
+    turn_a = _turn("sys", history)
+    import copy
+
+    edited = copy.deepcopy(history)
+    edited[0]["reasoning_content"] = "new reasoning"
+    edited.append({"role": "user", "content": "next"})
+    turn_b = _turn("sys", edited)
+    report = prefix_regression_report([turn_a, turn_b], [], [])
+    assert report["unstable_turns"] == [1], report
