@@ -14,6 +14,8 @@ import json
 import logging
 from typing import Any
 
+from fusion_harness.artifact_channel import ArtifactRefError
+
 logger = logging.getLogger(__name__)
 
 POLICY_VERSION = 1
@@ -211,7 +213,10 @@ def policy_from_artifact(store, ref: str) -> dict:
     import os
 
     root = os.path.realpath(getattr(store, "root_dir", ""))
-    path = os.path.realpath(store.artifact_path(ref))
+    try:
+        path = os.path.realpath(store.artifact_path(ref))
+    except ArtifactRefError as e:
+        raise PolicyError("policy artifact ref escapes store root: %r" % ref) from e
     if not path.startswith(root + os.sep):
         raise PolicyError("policy artifact ref escapes store root: %r" % ref)
     if not os.path.exists(path):

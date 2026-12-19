@@ -19,7 +19,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from fusion_harness.artifact_channel import ArtifactStore
+from fusion_harness.artifact_channel import ArtifactRefError, ArtifactStore
 
 logger = logging.getLogger(__name__)
 
@@ -189,7 +189,11 @@ class ToolOutputSpill:
 
     def _resolve(self, ref: str) -> str:
         root = os.path.realpath(self.store.root_dir)
-        path = os.path.realpath(self.store.artifact_path(ref))
+        try:
+            path = os.path.realpath(self.store.artifact_path(ref))
+        except ArtifactRefError:
+            logger.warning("spill handle escapes store root, refused ref=%r", ref[:80])
+            raise SpillError("handle does not belong to this store: %r" % ref[:80]) from None
         if not path.startswith(root + os.sep):
             logger.warning("spill handle escapes store root, refused ref=%r", ref[:80])
             raise SpillError("handle does not belong to this store: %r" % ref[:80])
