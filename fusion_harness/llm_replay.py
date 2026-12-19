@@ -37,14 +37,24 @@ def llm_replay_key(
     model: str = "",
     messages: Optional[List[Dict[str, Any]]] = None,
     node_label: str = "",
+    call_options: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """Content hash of the full call identity: model + all messages + node.
+    """Content hash of the full call identity: model + all messages + node
+    + forwarded request options.
 
     The whole list is hashed — a suffix window would alias two different
     steps that happen to end with the same turns, replaying the wrong
-    result. Long histories make the key long but never wrong."""
+    result. Long histories make the key long but never wrong. Request
+    options (temperature, tools, max_tokens, ...) are part of call
+    identity (#398): forwarding them to the provider while excluding them
+    from the key aliased different requests into one replay hit."""
     payload = json.dumps(
-        {"model": model, "node": node_label, "messages": list(messages or [])},
+        {
+            "model": model,
+            "node": node_label,
+            "messages": list(messages or []),
+            "options": dict(call_options or {}),
+        },
         ensure_ascii=False,
         sort_keys=True,
         default=str,
@@ -163,7 +173,9 @@ async def with_replay(
     `on_hit` fires with the entry — consumers use it to emit lifecycle
     events. Budget metering stays with the caller: a hit must NOT be
     re-billed, so skip post_llm on this path."""
-    key = llm_replay_key(model=model, messages=messages, node_label=node_label)
+    key = llm_replay_key(
+        model=model, messages=messages, node_label=node_label, call_options=call_kwargs
+    )
     hit = cache.lookup(key, node_label=node_label, model=model)
     if hit is not None:
         if on_hit is not None:
@@ -174,6 +186,19 @@ async def with_replay(
         return hit
     result = await call(**call_kwargs)
     result = {**result, "replayed": False}
+    # Incomplete outcomes are retryable, not replayable (#398): a truncated
+    # (finish_reason=length) or parse-failed result must not become a
+    # permanent durable hit — the contract replays COMPLETED steps only.
+    finish_reason = str(result.get("finish_reason") or "")
+    parse_error = bool(result.get("parse_error") or False)
+    if finish_reason == "length" or parse_error:
+        logger.info(
+            "llm replay skip record node=%s finish=%s parse_error=%s (incomplete outcome)",
+            node_label,
+            finish_reason,
+            parse_error,
+        )
+        return result
     cache.record(
         key,
         content=str(result.get("content") or ""),

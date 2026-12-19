@@ -158,7 +158,10 @@ def test_rewritten_tool_call_arguments_flagged():
             "role": "assistant",
             "content": "",
             "tool_calls": [
-                {"id": "c1", "function": {"name": "read_file", "arguments": '{"path": "/etc/hosts"}'}}
+                {
+                    "id": "c1",
+                    "function": {"name": "read_file", "arguments": '{"path": "/etc/hosts"}'},
+                }
             ],
         }
     ]
@@ -181,9 +184,7 @@ def test_tool_calls_added_to_earlier_assistant_message_flagged():
     import copy
 
     extended = copy.deepcopy(history)
-    extended[0]["tool_calls"] = [
-        {"id": "c1", "function": {"name": "read_file", "arguments": "{}"}}
-    ]
+    extended[0]["tool_calls"] = [{"id": "c1", "function": {"name": "read_file", "arguments": "{}"}}]
     extended.append({"role": "tool", "content": "data"})
     turn_b = _turn("sys", extended)
     report = prefix_regression_report([turn_a, turn_b], [], ["read_file"])

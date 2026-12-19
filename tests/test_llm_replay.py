@@ -113,3 +113,49 @@ def test_prune_keeps_newest() -> None:
     assert cache.stats()["entries"] == 2
     # Newest entries survive (insertion order ties -> newest written rows kept).
     assert cache.lookup("k4") is not None
+
+
+def test_request_options_are_cache_identity() -> None:
+    # #398: forwarded call options (temperature/tools/max_tokens) must key
+    # the cache — different requests must not replay one another.
+    cache = LLMReplayCache()
+    call, calls = _call_counter({"content": "cold", "finish_reason": "stop", "usage": {}})
+    asyncio.run(with_replay(cache, call, node_label="n", model="m", messages=MSGS, temperature=0.0))
+    call2, calls2 = _call_counter({"content": "hot", "finish_reason": "stop", "usage": {}})
+    second = asyncio.run(
+        with_replay(cache, call2, node_label="n", model="m", messages=MSGS, temperature=1.0)
+    )
+    assert second["replayed"] is not True
+    assert second["content"] == "hot"
+    assert len(calls) == 1 and len(calls2) == 1
+    third = asyncio.run(
+        with_replay(cache, call, node_label="n", model="m", messages=MSGS, temperature=0.0)
+    )
+    assert third["replayed"] is True
+    assert third["content"] == "cold"
+    assert llm_replay_key(
+        model="m", messages=MSGS, call_options={"max_tokens": 8}
+    ) != llm_replay_key(model="m", messages=MSGS, call_options={"max_tokens": 128})
+
+
+def test_truncated_result_not_recorded() -> None:
+    # #398: finish_reason=length is retryable, not replayable.
+    cache = LLMReplayCache()
+    call, calls = _call_counter({"content": "partial", "finish_reason": "length", "usage": {}})
+    first = asyncio.run(with_replay(cache, call, node_label="n", model="m", messages=MSGS))
+    assert first["replayed"] is not True
+    second = asyncio.run(with_replay(cache, call, node_label="n", model="m", messages=MSGS))
+    assert second["replayed"] is not True
+    assert len(calls) == 2
+
+
+def test_parse_error_result_not_recorded() -> None:
+    # #398: parse failure must not become a permanent durable hit.
+    cache = LLMReplayCache()
+    call, calls = _call_counter(
+        {"content": "not-json", "finish_reason": "stop", "parse_error": True, "usage": {}}
+    )
+    asyncio.run(with_replay(cache, call, node_label="n", model="m", messages=MSGS))
+    second = asyncio.run(with_replay(cache, call, node_label="n", model="m", messages=MSGS))
+    assert second["replayed"] is not True
+    assert len(calls) == 2
