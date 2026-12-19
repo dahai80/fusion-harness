@@ -91,3 +91,53 @@ def test_expiry_sweep_reclaims_finite():
     assert rec.reclaimed is True
     with pytest.raises(LifetimeError):
         reg.cancel("lease-1")
+
+
+def test_duplicate_live_pending_label_rejected():
+    # #395: overwriting a live pending row orphans the first create.
+    reg = ResourceRegistry()
+    first = reg.register("default", pending_label="job-a")
+    with pytest.raises(LifetimeError, match="duplicate live pending_label"):
+        reg.register("default", pending_label="job-a")
+    assert reg._pending["job-a"] is first
+    reg.cancel_pending("job-a")
+    second = reg.register("default", pending_label="job-a")
+    assert second is not first
+
+
+def test_finite_cancel_before_expiry_is_advisory_not_reclaimed():
+    # #395: cancel before expiry must not fabricate a terminal transition.
+    clock = {"t": 0.0}
+    reg = ResourceRegistry(now_fn=lambda: clock["t"])
+    rec = reg.register(FINITE, resource_id="lease-1", expiry_at=10.0)
+    d = reg.cancel("lease-1")
+    assert d.owner == "expiry"
+    assert d.reclaimed_now is False
+    assert rec.reclaimed is False
+    assert rec.advisory_cancelled is True
+    assert reg.sweep_expired() == []
+    clock["t"] = 11.0
+    assert reg.sweep_expired() == ["lease-1"]
+    assert rec.reclaimed is True
+
+
+def test_finite_cancel_after_expiry_reclaims_now():
+    clock = {"t": 20.0}
+    reg = ResourceRegistry(now_fn=lambda: clock["t"])
+    rec = reg.register(FINITE, resource_id="lease-2", expiry_at=10.0)
+    d = reg.cancel("lease-2")
+    assert d.reclaimed_now is True
+    assert rec.reclaimed is True
+    assert reg.sweep_expired() == []
+
+
+def test_finite_pending_cancel_before_expiry_stays_sweepable():
+    clock = {"t": 0.0}
+    reg = ResourceRegistry(now_fn=lambda: clock["t"])
+    rec = reg.register(FINITE, expiry_at=10.0, pending_label="job-f")
+    d = reg.cancel_pending("job-f")
+    assert d.reclaimed_now is False
+    assert rec.reclaimed is False
+    clock["t"] = 11.0
+    assert reg.sweep_expired() == [rec.resource_id]
+    assert rec.reclaimed is True

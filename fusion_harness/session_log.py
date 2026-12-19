@@ -10,6 +10,7 @@ log by convention, oversight, or coercion.
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import os
@@ -61,7 +62,7 @@ class SessionEvent:
             "seq": self.seq,
             "ts": self.ts,
             "type": self.type,
-            "payload": self.payload,
+            "payload": copy.deepcopy(self.payload),
             "session_id": self.session_id,
             "schema_version": self.schema_version,
         }
@@ -73,7 +74,7 @@ class SessionEvent:
                 seq=int(data["seq"]),
                 ts=float(data["ts"]),
                 type=str(data["type"]),
-                payload=dict(data.get("payload") or {}),
+                payload=copy.deepcopy(dict(data.get("payload") or {})),
                 session_id=str(data.get("session_id", "")),
                 schema_version=int(data.get("schema_version", SCHEMA_VERSION)),
             )
@@ -164,7 +165,7 @@ class SessionEventLog:
             seq=self._next_seq,
             ts=time.time(),
             type=event_type,
-            payload=dict(payload or {}),
+            payload=copy.deepcopy(dict(payload or {})),
             session_id=self.session_id,
         )
         self.append_event(event)
@@ -186,12 +187,31 @@ class SessionEventLog:
             logger.warning(
                 "durable log: unknown event type=%s (preserved, not reduced)", event.type
             )
-        self._events.append(event)
-        self._next_seq += 1
+        if event.session_id and event.session_id != self.session_id:
+            raise LogSchemaError(
+                f"foreign session_id {event.session_id!r} rejected — log belongs to "
+                f"{self.session_id!r} (one log per session)"
+            )
+        # Deep-copy on intake: a frozen dataclass still holds a mutable dict,
+        # so caller-side payload mutation after append would rewrite durable
+        # records (#393).
+        event = SessionEvent(
+            seq=event.seq,
+            ts=event.ts,
+            type=event.type,
+            payload=copy.deepcopy(dict(event.payload or {})),
+            session_id=event.session_id or self.session_id,
+            schema_version=event.schema_version,
+        )
         if self._path is not None:
             self._persist(event)
+        self._events.append(event)
+        self._next_seq += 1
 
     def _persist(self, event: SessionEvent) -> None:
+        # Persist-before-commit (#393): a failed write must not leave the
+        # in-memory log ahead of the durable file. Errors propagate after the
+        # handle is reset so the next append can retry cleanly.
         try:
             if self._fh is None:
                 self._fh = self._path.open("a", encoding="utf-8")
@@ -202,6 +222,13 @@ class SessionEventLog:
             logger.error(
                 "session log persist failed session=%s seq=%s: %s", self.session_id, event.seq, exc
             )
+            try:
+                if self._fh is not None:
+                    self._fh.close()
+            except OSError:
+                pass
+            self._fh = None
+            raise
 
     def close(self) -> None:
         if self._fh is not None:
@@ -213,7 +240,19 @@ class SessionEventLog:
     # -- read / replay -----------------------------------------------------
 
     def events(self) -> list[SessionEvent]:
-        return list(self._events)
+        # Copy out (#393): callers mutating a returned payload must not
+        # rewrite the durable log's records.
+        return [
+            SessionEvent(
+                seq=e.seq,
+                ts=e.ts,
+                type=e.type,
+                payload=copy.deepcopy(e.payload),
+                session_id=e.session_id,
+                schema_version=e.schema_version,
+            )
+            for e in self._events
+        ]
 
     def replay(self) -> SessionState:
         state = SessionState(session_id=self.session_id, event_count=len(self._events))
@@ -256,8 +295,26 @@ class SessionEventLog:
                     f"supported {SCHEMA_VERSION} — upgrade fusion-harness first"
                 )
             event = SessionEvent.from_dict(data)
+            # Preserve stored seq (#393): renumbering positionally fabricates
+            # ordering after gaps or restarts. Strictly increasing stored seq
+            # is required instead.
+            if log._events and event.seq <= log._events[-1].seq:
+                raise LogSchemaError(
+                    f"non-monotonic stored seq {event.seq} after {log._events[-1].seq} "
+                    f"in {target} — log corrupted or interleaved"
+                )
+            # Session ownership (#393): records from a different session are
+            # partitioned out with a warning rather than silently merged.
+            if event.session_id and event.session_id != session_id:
+                logger.warning(
+                    "session log %s: skipping foreign record session=%s seq=%d",
+                    target,
+                    event.session_id,
+                    event.seq,
+                )
+                continue
             event = SessionEvent(
-                seq=log._next_seq,
+                seq=event.seq,
                 ts=event.ts,
                 type=event.type,
                 payload=event.payload,
@@ -265,7 +322,7 @@ class SessionEventLog:
                 schema_version=event.schema_version,
             )
             log._events.append(event)
-            log._next_seq += 1
+            log._next_seq = event.seq + 1
         logger.info("session log loaded path=%s events=%d", target, len(log._events))
         return log
 

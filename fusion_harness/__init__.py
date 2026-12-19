@@ -411,6 +411,11 @@ from fusion_harness.chaos import (
     SoakReport,
     submit_with_backoff,
 )
+from fusion_harness.service import (
+    HarnessService,
+    default_socket_path,
+    start_unix_server,
+)
 
 KERNEL_VERSION = "0.33.0"
 
@@ -712,4 +717,7 @@ __all__ = [
     "ScriptedFaultInjector",
     "SoakReport",
     "submit_with_backoff",
+    "HarnessService",
+    "default_socket_path",
+    "start_unix_server",
 ]

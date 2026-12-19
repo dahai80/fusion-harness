@@ -188,6 +188,9 @@ class UsageLedger:
             "rows": [
                 {
                     "timestamp": r.timestamp,
+                    # Console v1.6 wire keys (#394): ts + session_id.
+                    "ts": r.timestamp,
+                    "session_id": r.session_id,
                     "model": r.model,
                     "tokens_in": r.tokens_in,
                     "tokens_out": r.tokens_out,
