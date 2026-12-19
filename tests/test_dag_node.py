@@ -4,7 +4,7 @@ checkpoint_binding save/load/mark_emitted + crash-recovery replay."""
 import pytest
 
 from fusion_harness.checkpoint import CheckpointStore
-from fusion_harness.checkpoint_binding import bind_node_state
+from fusion_harness.checkpoint_binding import NodeStateBinder, bind_node_state
 from fusion_harness.dag_node import (
     BaseNode,
     NodeContext,
@@ -258,3 +258,77 @@ class TestNodeStateBinder:
         )
         assert was_replayed is True
         assert replayed_result == "sent"
+
+
+class TestBinderTupleIsolation:
+    # Issue #406: colon-concatenated identities collided — distinct tuples
+    # must get distinct checkpoint sessions and distinct receipts.
+
+    def _binder(self, run_id):
+        return bind_node_state(CheckpointStore(":memory:"), OutboxStore(":memory:"), run_id)
+
+    @pytest.mark.parametrize(
+        "run_a,node_a,run_b,node_b",
+        [
+            ("run:a", "b", "run", "a:b"),
+            ("a:b:c", "d", "a", "b:c:d"),
+            ("x", "y:", ":x", "y"),
+        ],
+    )
+    def test_checkpoint_sessions_do_not_collide(self, run_a, node_a, run_b, node_b):
+        binder_a = self._binder(run_a)
+        binder_a.save(node_a, {"owner": "%s/%s" % (run_a, node_a)})
+        binder_b = self._binder(run_b)
+        assert binder_b.load(node_b) is None, "distinct tuples must not share a session"
+        binder_b.save(node_b, {"owner": "%s/%s" % (run_b, node_b)})
+        assert binder_a.load(node_a) == {"owner": "%s/%s" % (run_a, node_a)}
+
+    @pytest.mark.parametrize(
+        "run_a,node_a,ev_a,run_b,node_b,ev_b",
+        [
+            ("r", "a", "b:c", "r", "a:b", "c"),
+            ("r:a", "b", "c", "r", "a:b:c", ""),
+            ("", "a:b", "c", "a", "b", "c"),
+        ],
+    )
+    def test_receipts_do_not_collide(self, run_a, node_a, ev_a, run_b, node_b, ev_b):
+        binder_a = self._binder(run_a)
+        binder_b = self._binder(run_b)
+        calls = []
+
+        def effect_a():
+            calls.append("a")
+            return "res-a"
+
+        def effect_b():
+            calls.append("b")
+            return "res-b"
+
+        res_a, replayed_a = binder_a.mark_emitted(node_a, ev_a, effect_a)
+        res_b, replayed_b = binder_b.mark_emitted(node_b, ev_b, effect_b)
+        assert replayed_a is False and replayed_b is False, "distinct tuples must not dedupe"
+        assert res_a == "res-a" and res_b == "res-b"
+        assert sorted(calls) == ["a", "b"], "both executors must run exactly once"
+
+    def test_legacy_receipt_still_guards_reexecution(self):
+        store = CheckpointStore(":memory:")
+        outbox = OutboxStore(":memory:")
+        binder = bind_node_state(store, outbox, "run")
+        legacy_key = "run:node:event"
+        outbox.record_command(legacy_key, "harness.node", lambda: "legacy")
+        calls = []
+
+        result, replayed = binder.mark_emitted("node", "event", lambda: calls.append(1))
+        assert replayed is True and result is None
+        assert calls == [], "legacy receipt must prevent re-execution"
+
+    def test_legacy_checkpoint_still_loadable(self):
+        store = CheckpointStore(":memory:")
+        outbox = OutboxStore(":memory:")
+        binder = bind_node_state(store, outbox, "run")
+        legacy = NodeStateBinder.__new__(NodeStateBinder)
+        legacy.store = store
+        legacy.outbox = outbox
+        legacy.run_id = "run"
+        legacy.save("n1", {"old": True})
+        assert binder.load("n1") == {"old": True}
