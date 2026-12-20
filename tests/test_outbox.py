@@ -159,7 +159,7 @@ class TestPersistedBackoff:
     def test_failed_effect_waits_out_backoff(self, store, clock):
         (eid,) = store.commit_step("run1", [], [{"node_id": "n1", "action": "a", "payload": {}}])
         store.claim_next()
-        store.settle(eid, ok=False, error="rate limited", backoff_seconds=30.0)
+        store.settle(eid, ok=False, error="rate limited", backoff_seconds=30.0, force=True)
         fx = store.effect(eid)
         assert fx.status == "pending"
         clock.advance(10)
@@ -173,7 +173,7 @@ class TestPersistedBackoff:
         s1 = OutboxStore(db, clock=clock)
         (eid,) = s1.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
         s1.claim_next()
-        s1.settle(eid, ok=False, error="boom", backoff_seconds=120.0)
+        s1.settle(eid, ok=False, error="boom", backoff_seconds=120.0, force=True)
         s1._conn.close()
         s2 = OutboxStore(db, clock=clock)
         clock.advance(60)
@@ -219,8 +219,8 @@ class TestSerialClaim:
         fx2 = store.claim_next()
         assert fx1.action != fx2.action
         assert store.claim_next() is None, "all claimed, nothing pending"
-        store.settle(fx1.id, ok=True)
-        store.settle(fx2.id, ok=True)
+        store.settle(fx1.id, ok=True, lease_token=fx1.lease_token)
+        store.settle(fx2.id, ok=True, lease_token=fx2.lease_token)
         assert store.pending_count() == 0
 
     def test_fifo_delivery_order(self, store):
@@ -232,8 +232,9 @@ class TestSerialClaim:
                 {"node_id": "n1", "action": "second", "payload": {}},
             ],
         )
-        assert store.claim_next().action == "first"
-        store.settle(store.effect_by_receipt("run1:n1:first").id, ok=True)
+        first = store.claim_next()
+        assert first.action == "first"
+        store.settle(first.id, ok=True, lease_token=first.lease_token)
         assert store.claim_next().action == "second"
 
 
@@ -243,7 +244,7 @@ class TestTriStateSettle:
         # settling done would record a claim the world does not back.
         (eid,) = store.commit_step("run1", [], [{"node_id": "n1", "action": "a", "payload": {}}])
         store.claim_next()
-        store.settle(eid, outcome=OUTCOME_UNKNOWN, backoff_seconds=15.0)
+        store.settle(eid, outcome=OUTCOME_UNKNOWN, backoff_seconds=15.0, force=True)
         fx = store.effect(eid)
         assert fx.status == "pending", "unknown outcome must requeue, never mark done"
         assert fx.last_error == "outcome unknown: external effect state not verified"
@@ -255,19 +256,19 @@ class TestTriStateSettle:
     def test_unknown_accepts_explicit_error(self, store):
         (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
         store.claim_next()
-        store.settle(eid, outcome="unknown", error="response lost after fn returned")
+        store.settle(eid, outcome="unknown", error="response lost after fn returned", force=True)
         assert store.effect(eid).last_error == "response lost after fn returned"
 
     def test_legacy_ok_still_settles_done(self, store):
         (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
         store.claim_next()
-        store.settle(eid, ok=True)
+        store.settle(eid, ok=True, force=True)
         assert store.effect(eid).status == "done"
 
     def test_legacy_failed_still_requeues(self, store):
         (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
         store.claim_next()
-        store.settle(eid, ok=False, error="boom", backoff_seconds=10.0)
+        store.settle(eid, ok=False, error="boom", backoff_seconds=10.0, force=True)
         fx = store.effect(eid)
         assert fx.status == "pending"
         assert fx.last_error == "boom"
@@ -283,7 +284,7 @@ class TestTriStateSettle:
     def test_outcome_overrides_ok(self, store):
         (eid,) = store.commit_step("run1", [], [{"node_id": "n", "action": "a", "payload": {}}])
         store.claim_next()
-        store.settle(eid, ok=True, outcome="unknown", backoff_seconds=5.0)
+        store.settle(eid, ok=True, outcome="unknown", backoff_seconds=5.0, force=True)
         assert store.effect(eid).status == "pending"
 
 
@@ -324,7 +325,7 @@ class TestGuardedRedelivery:
         assert result2 == {"committed": "payload-1"}
         assert len(ledger) == 1, "external effect must commit exactly once"
         assert len(calls) == 1
-        s2.settle(eid, outcome="ok")
+        s2.settle(eid, outcome="ok", lease_token=effect2.lease_token)
         assert s2.effect(eid).status == "done"
         s2.close()
 
@@ -359,7 +360,9 @@ class TestSettleFencing:
         clock.advance(120)
         report = s.reconcile(orphaned_run_ids=["run-1"])
         assert report.retired_effects == 1
-        s.settle(fx.id, ok=False, error="late failure")
+        with pytest.raises(ValueError):
+            s.settle(fx.id, ok=False, error="late failure")
+        s.settle(fx.id, ok=False, error="late failure", lease_token=fx.lease_token)
         assert s.effect(ids[0]).status == "retired", "fence must block the resurrect"
         s.close()
 
@@ -380,12 +383,31 @@ class TestSettleFencing:
         assert s.effect(ids[0]).status == "done"
         s.close()
 
-    def test_settle_without_token_still_status_fenced_issue_369(self, tmp_path, clock):
+    def test_settle_without_token_requires_force_issue_421(self, tmp_path, clock):
         db = str(tmp_path / "fence3.db")
         s = OutboxStore(db, clock=clock)
         ids = s.commit_step("run-1", [], [{"node_id": "n", "action": "deploy", "payload": {}}])
         s.reconcile(orphaned_run_ids=["run-1"])
-        s.settle(ids[0], ok=True)
+        with pytest.raises(ValueError):
+            s.settle(ids[0], ok=True)
         assert s.effect(ids[0]).status == "retired"
-        assert s.effect(ids[0]).available_at == 0.0 or True
+        s.close()
+
+    def test_straggler_without_token_cannot_clobber_new_holder_issue_421(self, tmp_path, clock):
+        db = str(tmp_path / "fence4.db")
+        s = OutboxStore(db, clock=clock)
+        ids = s.commit_step("run-1", [], [{"node_id": "n", "action": "deploy", "payload": {}}])
+        fx_a = s.claim_next()
+        clock.advance(120)
+        s.reconcile()
+        fx_b = s.claim_next()
+        assert fx_b.lease_token != fx_a.lease_token
+        # Straggler A settles without a token: now rejected outright —
+        # previously it matched status=in_flight and clobbered B's row.
+        with pytest.raises(ValueError):
+            s.settle(fx_a.id, ok=False, error="straggler")
+        assert s.effect(ids[0]).status == "in_flight"
+        s.settle(fx_b.id, ok=True, lease_token=fx_b.lease_token)
+        assert s.effect(ids[0]).status == "done"
+        assert s.claim_next() is None, "no third delivery of completed work"
         s.close()
