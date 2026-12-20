@@ -485,3 +485,47 @@ class TestIssue380:
         # Issue #380 T5: rework loop may resubmit from approved.
         rt.submit_for_review(tid)
         assert rt.task(tid).review_state == "needs_review"
+
+
+class TestLeadSenderAndRollbackIssues:
+    def test_lead_alias_accepted_as_sender_issue_422(self):
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt.activate()
+        outcome = rt.send(TeamMessage(type="text", sender="lead", recipient="worker1", body="hi"))
+        assert outcome["delivered"] is True
+        assert rt.inbox("worker1")[0]["sender"] == "lead"
+
+    def test_unknown_recipient_rejected_issue_422(self):
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt.activate()
+        with pytest.raises(Exception):
+            rt.send(TeamMessage(type="text", sender="worker1", recipient="nobody", body="hi"))
+
+    def test_unknown_sender_rejected_issue_422(self):
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt.activate()
+        with pytest.raises(Exception):
+            rt.send(TeamMessage(type="text", sender="nobody", recipient="worker1", body="hi"))
+
+    def test_rollback_removes_exact_record_issue_428(self):
+        # On persist failure the rollback must remove the record we appended,
+        # not the tail — a concurrent sender may have appended after us.
+        rt = TeamRuntime(_definition(), state_dir=temp_dir())
+        rt.activate()
+        inbox = rt._inboxes["worker1"]
+        original_persist = rt._persist_inbox
+
+        def failing_persist(recipient):
+            # Simulate another sender appending between our append and the
+            # rollback path.
+            inbox.append({"type": "text", "sender": "worker2", "body": "concurrent"})
+            return False
+
+        rt._persist_inbox = failing_persist
+        outcome = rt.send(TeamMessage(type="text", sender="lead", recipient="worker1", body="ours"))
+        assert outcome["delivered"] is False
+        # Our record is gone; the concurrent record survives.
+        bodies = [r["body"] for r in inbox]
+        assert "ours" not in bodies
+        assert "concurrent" in bodies
+        rt._persist_inbox = original_persist

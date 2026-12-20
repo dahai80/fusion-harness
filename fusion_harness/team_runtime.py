@@ -973,11 +973,19 @@ class TeamRuntime:
         except TeamDefError as exc:
             raise TeamStateError(str(exc))
 
+    def _require_sender(self, name: str) -> None:
+        # Issue #422: the lead runtime identity ("lead") is a legitimate
+        # sender for console/operator-injected messages but is never a
+        # registered member; accept the reserved alias as sender only.
+        if name == "lead":
+            return
+        self._require_member(name)
+
     def send(self, msg: TeamMessage) -> Dict[str, Any]:
         """Delivered only when the inbox file write succeeds. Returns
         {"delivered": bool, "msg_id": str} — msg_id is generated here and
         stored in the inbox record."""
-        self._require_member(msg.sender)
+        self._require_sender(msg.sender)
         self._require_member(msg.recipient)
         # Issue #380 T4: a disbanded team's inboxes are cleaned up — sending
         # after disband must not report delivered and recreate the files.
@@ -988,9 +996,15 @@ class TeamRuntime:
         if not msg.msg_id:
             msg.msg_id = "msg_%s" % uuid.uuid4().hex[:8]
         record = json.loads(json.dumps(asdict(msg), ensure_ascii=False))
-        self._inboxes[msg.recipient].append(record)
+        inbox = self._inboxes[msg.recipient]
+        inbox.append(record)
         if not self._persist_inbox(msg.recipient):
-            self._inboxes[msg.recipient].pop()
+            # Issue #428: remove exactly the record we appended, not the
+            # last record — a concurrent sender may have appended after us.
+            try:
+                inbox.remove(record)
+            except ValueError:
+                pass
             logger.error("mailbox delivery failed recipient=%s", msg.recipient)
             return {"delivered": False, "msg_id": msg.msg_id}
         self._emit(
@@ -1006,7 +1020,7 @@ class TeamRuntime:
         enabled (issue #101 phase 2) the selector proposes the per-step
         send set first; every actual send still crosses the wired budget
         gate (the selector proposes, the funnel disposes)."""
-        self._require_member(sender)
+        self._require_sender(sender)
         for name in mentions:
             self._require_member(name)
         recipients = [m.name for m in self.definition.members if m.name != sender]
