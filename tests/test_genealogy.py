@@ -56,3 +56,40 @@ def test_persistence_roundtrip(tmp_path):
     reloaded = GenealogyDAG(path)
     assert len(reloaded.nodes) == 2
     assert reloaded.children(root)[0]["node_id"] == child
+
+
+class TestLineageIntegrity:
+    # Issue #409: silent orphans, ambiguous parent resolution, and
+    # corrupt-line load failure all break the lineage contract.
+
+    def test_out_of_order_add_rejected_not_orphaned(self, tmp_path):
+        dag = GenealogyDAG(str(tmp_path / "g.jsonl"))
+        with pytest.raises(ValueError):
+            dag.add("c", "fp_child", "fp_missing_parent", "reason")
+        assert dag.nodes == [], "no silent orphan stored"
+        parent = dag.add("c", "fp_parent", None, "root falsified")
+        child = dag.add("c", "fp_child", "fp_parent", "derived")
+        assert dag.children(parent)[0]["node_id"] == child
+        assert [n["fingerprint"] for n in dag.lineage(child)] == ["fp_parent", "fp_child"]
+
+    def test_duplicate_fingerprint_parent_resolution_is_rejected(self, tmp_path):
+        dag = GenealogyDAG(str(tmp_path / "g.jsonl"))
+        dag.add("c", "fp_p1", None, "root A")
+        dag.add("c", "fp_p2", None, "root B")
+        dag.add("c", "fp_dup", "fp_p1", "mutation of A")
+        dag.add("c", "fp_dup", "fp_p2", "mutation of B")
+        assert len(dag.nodes) == 4, "two nodes legitimately share the fingerprint"
+        # two nodes now share (component, fingerprint) — referencing that
+        # fingerprint as a parent is ambiguous and must fail loudly.
+        with pytest.raises(ValueError):
+            dag.add("c", "fp_grandchild", "fp_dup", "derived from ambiguous parent")
+
+    def test_corrupt_line_does_not_unload_history(self, tmp_path):
+        path = tmp_path / "g.jsonl"
+        dag = GenealogyDAG(str(path))
+        root = dag.add("c", "fp_root", None, "root falsified")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("{not valid json\n")
+        loaded = GenealogyDAG(str(path))
+        assert len(loaded.nodes) == 1, "valid history still available"
+        assert loaded.nodes[0]["node_id"] == root

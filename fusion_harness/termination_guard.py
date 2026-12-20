@@ -84,6 +84,7 @@ class TerminationGuard:
     _tokens: int = 0
     _stopped: bool = False
     _terminal_reason: Optional[str] = None
+    _forced_record: Optional[StopDecisionRecord] = None
     _decisions: List[StopDecisionRecord] = field(default_factory=list)
 
     def check_turn(self, tokens_used: int = 0) -> Optional[StopDecisionRecord]:
@@ -91,7 +92,10 @@ class TerminationGuard:
         decision record when a cap fires, else None (loop may continue).
         Caps are checked before any model call of the next turn."""
         if self._stopped:
-            return self._decisions[-1]
+            # Issue #408: return the pinned guard-forced record — a later
+            # agent-side record_stop_decision must not replace the
+            # provenance of why the guard stopped the run.
+            return self._forced_record
         self._turn += 1
         self._tokens += max(0, int(tokens_used))
         if self._turn >= self.max_turns:
@@ -109,6 +113,11 @@ class TerminationGuard:
         artifact absent past `delivery_deadline_turns` forces
         `termination_failure` — explicit terminal reason, never silent
         budget death."""
+        if self._stopped:
+            # Issue #408: a stop already fired — the delivery deadline
+            # check must not overwrite the terminal reason (a turn-cap
+            # stop stays cap:turns, never reclassified after the fact).
+            return None
         if self.delivery_deadline_turns <= 0 or artifact_present:
             return None
         if self._turn >= self.delivery_deadline_turns:
@@ -127,6 +136,7 @@ class TerminationGuard:
             reason="%s: %s" % (reason, detail),
             provenance={"caps": {"turns": self.max_turns, "tokens": self.max_tokens}},
         )
+        self._forced_record = rec
         self._decisions.append(rec)
         logger.warning(
             "termination guard forced reason=%s turn=%d tokens=%d", reason, self._turn, self._tokens

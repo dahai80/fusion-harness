@@ -25,6 +25,8 @@ from typing import Any, Dict, Set
 
 logger = logging.getLogger(__name__)
 
+MAX_CANCELLED_TOKENS = 10000
+
 __all__ = [
     "CancelToken",
     "CancellationRegistry",
@@ -54,7 +56,9 @@ class CancellationRegistry:
     def __init__(self, bus: Any = None) -> None:
         self._bus = bus
         self._current: Dict[str, str] = {}
-        self._cancelled: Set[str] = set()
+        # Issue #408: insertion-ordered bounded cancel history — the set
+        # grows once per cancelled turn and nothing pruned it.
+        self._cancelled: Dict[str, None] = {}
         self._ambiguous: Set[str] = set()
 
     def begin_turn(self, session_id: str, turn_id: str) -> CancelToken:
@@ -82,7 +86,9 @@ class CancellationRegistry:
                 self._current.get(token.session_id),
             )
             return False
-        self._cancelled.add(token.token_id)
+        self._cancelled[token.token_id] = None
+        while len(self._cancelled) > MAX_CANCELLED_TOKENS:
+            self._cancelled.pop(next(iter(self._cancelled)))
         self._emit(
             "turn_cancelled",
             {"session_id": token.session_id, "turn_id": token.turn_id, "token_id": token.token_id},

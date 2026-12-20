@@ -1,5 +1,7 @@
 """Tests for member comms mechanisms (#160)."""
 
+import os
+
 import pytest
 
 from fusion_harness import (
@@ -193,3 +195,48 @@ def test_archive_cycle_safe():
 def test_archive_unknown_member_raises():
     with pytest.raises(ValueError):
         archive_cascade(["a"], "ghost", {})
+
+
+class TestFinishSubscriptionDurability:
+    # Issue #407: persist/recover failures must not lose or resurrect state.
+
+    def _store(self, tmpdir):
+        return FinishSubscriptionStore(state_dir=str(tmpdir))
+
+    def test_atomic_persist_survives_simulated_midwrite_crash(self, tmp_path):
+        store = self._store(tmp_path)
+        store.register("lead", "w")
+        store.notify("w", {"result": "ok"})
+        # Simulate a crash during an in-place write: truncated JSON file.
+        with open(store._path, "w", encoding="utf-8") as fh:
+            fh.write('{"watch": [{"caller": "lead"')
+        recovered = FinishSubscriptionStore(state_dir=str(tmp_path))
+        assert recovered.pending() == [], "truncated file quarantined, not partially loaded"
+        assert os.path.exists(str(store._path) + ".corrupt-0") or any(
+            p.name.startswith("finish_subscriptions.json.corrupt-") for p in tmp_path.iterdir()
+        ), "corrupt file preserved for operator review"
+
+    def test_failed_register_persist_rolls_back_and_raises(self, tmp_path):
+        store = self._store(tmp_path)
+        real_persist = store._persist
+        store._persist = lambda: (_ for _ in ()).throw(OSError("disk full"))
+        with pytest.raises(OSError):
+            store.register("lead", "w")
+        assert store.watchers("w") == [], "unconfirmed registration not kept in memory"
+        store._persist = real_persist
+        store2 = FinishSubscriptionStore(state_dir=str(tmp_path))
+        assert store2.watchers("w") == [], "registration gone after restart"
+
+    def test_failed_ack_persist_rolls_back_and_raises(self, tmp_path):
+        store = self._store(tmp_path)
+        store.register("lead", "w")
+        created = store.notify("w", {"n": 1})
+        nid = created[0]["notification_id"]
+        real_persist = store._persist
+        store._persist = lambda: (_ for _ in ()).throw(OSError("disk full"))
+        with pytest.raises(OSError):
+            store.ack("lead", nid)
+        store._persist = real_persist
+        assert store.pending(), "acked-but-unpersisted notification stays pending"
+        store2 = FinishSubscriptionStore(state_dir=str(tmp_path))
+        assert store2.pending(), "no resurrection-free ack: record still on disk"

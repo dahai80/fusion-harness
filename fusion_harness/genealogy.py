@@ -34,17 +34,37 @@ class GenealogyDAG:
     def __init__(self, path: Optional[str] = None) -> None:
         self._path = path
         self._nodes: Dict[str, Dict[str, Any]] = {}
+        self._by_fp: Dict[Any, List[str]] = {}
         if path:
             try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    for line in fh:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        row = json.loads(line)
-                        self._nodes[row["node_id"]] = row
+                fh = open(path, "r", encoding="utf-8")
             except FileNotFoundError:
                 logger.info("genealogy-dag: no existing DAG at %s", path)
+                return
+            # Issue #409: one corrupt row must not unload the whole
+            # history — skip and count, keep the dashboard renderable.
+            corrupt = 0
+            with fh:
+                for line_no, line in enumerate(fh, 1):
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                        node_id = row["node_id"]
+                    except (ValueError, KeyError, TypeError) as exc:
+                        corrupt += 1
+                        logger.error(
+                            "genealogy-dag: corrupt line %d in %s skipped: %s",
+                            line_no,
+                            path,
+                            exc,
+                        )
+                        continue
+                    self._nodes[node_id] = row
+                    self._index_fp(row)
+            if corrupt:
+                logger.error("genealogy-dag: %d corrupt line(s) skipped in %s", corrupt, path)
 
     def add(
         self,
@@ -62,10 +82,22 @@ class GenealogyDAG:
             return node_id
         parent_id = None
         if parent_fingerprint is not None:
-            for n in self._nodes.values():
-                if n["fingerprint"] == parent_fingerprint and n["component"] == component:
-                    parent_id = n["node_id"]
-                    break
+            # Issue #409: enforce the documented invariant — the parent
+            # must already exist; a silent orphan loses the lineage the
+            # DAG exists to trace. Duplicate (component, fingerprint)
+            # matches are ambiguous and rejected, never first-match-wins.
+            candidates = self._by_fp.get((component, parent_fingerprint), [])
+            if not candidates:
+                raise ValueError(
+                    "unknown parent fingerprint %r for component %r"
+                    % (parent_fingerprint, component)
+                )
+            if len(candidates) > 1:
+                raise ValueError(
+                    "ambiguous parent fingerprint %r for component %r: %d candidates"
+                    % (parent_fingerprint, component, len(candidates))
+                )
+            parent_id = candidates[0]
         row: Dict[str, Any] = {
             "node_id": node_id,
             "component": component,
@@ -77,11 +109,15 @@ class GenealogyDAG:
         }
         row.update(fields)
         self._nodes[node_id] = row
+        self._index_fp(row)
         if self._path:
             with open(self._path, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row, sort_keys=True) + "\n")
         logger.info("genealogy-dag: added %s (parent=%s)", node_id[:12], (parent_id or "root")[:12])
         return node_id
+
+    def _index_fp(self, row: Dict[str, Any]) -> None:
+        self._by_fp.setdefault((row["component"], row["fingerprint"]), []).append(row["node_id"])
 
     def children(self, node_id: str) -> List[Dict[str, Any]]:
         """Direct children of a node."""
