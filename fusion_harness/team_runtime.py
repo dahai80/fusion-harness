@@ -117,6 +117,50 @@ _REVIEW_TRANSITIONS = {
 WAKEUP_CAP_PER_TASK = 8
 _WAKEUP_KINDS = ("at", "every")
 _WAKEUP_TIMEOUT_ACTIONS = ("wake", "end")
+
+# Issue #428: declared-artifact verification must require a write-class
+# tool AND a path-boundary-aware arg match — a read, a mention inside
+# unrelated args, or a prefix-sibling path (out/report.md.bak) must NOT
+# satisfy the "must be written" contract.
+DEFAULT_WRITE_TOOLS = frozenset(
+    {
+        "write_file",
+        "file_write",
+        "apply_edit",
+        "file_edit",
+        "patch_file",
+        "save_file",
+        "create_file",
+        "str_replace_editor",
+    }
+)
+
+
+def _artifact_arg_matches(artifact: str, args_text: str) -> bool:
+    # Path-boundary-aware match: the artifact must appear in the args as a
+    # whole path, not as a prefix of a sibling (out/report.md.bak must not
+    # satisfy out/report.md) and not as a bare substring of a longer token.
+    artifact = str(artifact)
+    if not artifact:
+        return False
+    start = 0
+    while True:
+        idx = args_text.find(artifact, start)
+        if idx == -1:
+            return False
+        end = idx + len(artifact)
+        before = args_text[idx - 1] if idx > 0 else ""
+        after = args_text[end] if end < len(args_text) else ""
+        # Boundary chars: the artifact must not be glued to more path or
+        # word characters on either side.
+        boundary_chars = set("/\\._-")
+        if (not before or before not in boundary_chars and not before.isalnum()) and (
+            not after or (after not in boundary_chars and not after.isalnum())
+        ):
+            return True
+        start = idx + 1
+
+
 _LIFECYCLE_EDGES = {
     ("DEFINED", "ACTIVE"),
     ("ACTIVE", "PAUSED"),
@@ -228,6 +272,7 @@ class TeamRuntime:
         duplicate_threshold: Optional[int] = None,
         parent_tools=None,
         parent_mode: str = "default",
+        write_tools=None,
     ) -> None:
         self.definition = definition
         self.runner = runner or SubagentRunner(bus=bus)
@@ -236,6 +281,10 @@ class TeamRuntime:
         # and permission_mode (SubagentRunner.narrow_* never widens).
         self.default_parent_tools = list(parent_tools or [])
         self.default_parent_mode = parent_mode or "default"
+        # Issue #428: tools that count as writing a declared artifact.
+        self.write_tools = (
+            frozenset(write_tools) if write_tools is not None else DEFAULT_WRITE_TOOLS
+        )
         self.bus = bus
         self.state_dir = state_dir or os.path.join(".fusion-teams", definition.name)
         self._lifecycle = "DEFINED"
@@ -659,17 +708,21 @@ class TeamRuntime:
             stream.append("prompt", {**base_payload, "text": prompt})
         self._emit("team.member.started", {"member": member.name, "task_id": task_id})
 
-        tool_trace: List[str] = []
+        tool_trace: List[tuple] = []
 
         def _sink(event_type: str, payload: dict) -> None:
             if stream is not None:
                 stream.append(event_type, {**base_payload, **_redact(payload)})
             if event_type == "tool_call":
-                # Issue #273: keep tool name + args text so declared output
-                # artifacts can be verified against actual tool activity.
+                # Issue #273: keep (tool, args) so declared output artifacts
+                # can be verified against actual write-class tool activity.
+                # Issue #428: store the tool separately from the args text
+                # so the artifact check can require a write-class tool.
                 tool_trace.append(
-                    "%s %s"
-                    % (payload.get("tool", ""), payload.get("args", payload.get("input", "")))
+                    (
+                        str(payload.get("tool", "")),
+                        str(payload.get("args", payload.get("input", ""))),
+                    )
                 )
             if self.duplicate_threshold is not None and event_type == "tool_call":
                 self._record_tool_call(task_id, member.name, payload)
@@ -738,8 +791,11 @@ class TeamRuntime:
         # downgraded to failed: prose answers are not products. Opt-in only
         # (empty output_artifacts keeps legacy behavior).
         if member.output_artifacts and result.status == "completed":
-            trace_text = "\n".join(tool_trace)
-            missing = [a for a in member.output_artifacts if str(a) not in trace_text]
+            write_args = [args for (tool, args) in tool_trace if tool in self.write_tools]
+            write_text = "\n".join(write_args)
+            missing = [
+                a for a in member.output_artifacts if not _artifact_arg_matches(a, write_text)
+            ]
             if missing:
                 logger.warning(
                     "member %s task %s completed without writing artifacts %s",

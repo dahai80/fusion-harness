@@ -154,3 +154,79 @@ def test_failed_run_not_downgraded_by_artifacts():
     result = _run(rt, member, tid, captured, status="failed", tool_events=[])
     assert result.status == "failed"
     assert "artifacts" not in result.error
+
+
+def test_read_only_does_not_satisfy_artifact_issue_428():
+    # Case A: a path-bearing read_file must not satisfy the declared-artifact
+    # contract (the path existed from a prior attempt; the member only read it).
+    rt = _runtime(
+        parent_tools=["read_file"],
+        member_kw={"output_artifacts": ["out/report.md"]},
+    )
+    captured = {}
+    member = rt.definition.member("w")
+    tid = rt.add_task(TeamTask(title="t"))
+    result = _run(
+        rt,
+        member,
+        tid,
+        captured,
+        tool_events=[{"tool": "read_file", "args": {"path": "out/report.md"}}],
+    )
+    assert result.status == "failed"
+
+
+def test_mention_in_unrelated_args_does_not_satisfy_issue_428():
+    # Case B: echoing the path inside shell_exec args must not count.
+    rt = _runtime(
+        parent_tools=["shell_exec"],
+        member_kw={"output_artifacts": ["out/report.md"]},
+    )
+    captured = {}
+    member = rt.definition.member("w")
+    tid = rt.add_task(TeamTask(title="t"))
+    result = _run(
+        rt,
+        member,
+        tid,
+        captured,
+        tool_events=[{"tool": "shell_exec", "args": {"cmd": "echo 'write out/report.md later'"}}],
+    )
+    assert result.status == "failed"
+
+
+def test_prefix_sibling_path_does_not_satisfy_issue_428():
+    # Case C: writing out/report.md.bak must not satisfy out/report.md.
+    rt = _runtime(
+        parent_tools=["write_file"],
+        member_kw={"output_artifacts": ["out/report.md"]},
+    )
+    captured = {}
+    member = rt.definition.member("w")
+    tid = rt.add_task(TeamTask(title="t"))
+    result = _run(
+        rt,
+        member,
+        tid,
+        captured,
+        tool_events=[{"tool": "write_file", "args": {"path": "out/report.md.bak"}}],
+    )
+    assert result.status == "failed"
+
+
+def test_exact_write_still_satisfies_issue_428():
+    rt = _runtime(
+        parent_tools=["write_file"],
+        member_kw={"output_artifacts": ["out/report.md"]},
+    )
+    captured = {}
+    member = rt.definition.member("w")
+    tid = rt.add_task(TeamTask(title="t"))
+    result = _run(
+        rt,
+        member,
+        tid,
+        captured,
+        tool_events=[{"tool": "write_file", "args": {"path": "out/report.md"}}],
+    )
+    assert result.status == "completed"
