@@ -175,3 +175,30 @@ def test_bench_report_no_llm_calls_rate_zero():
     assert report["compaction_failure_rate"] == 0.0
     assert report["compaction_failures"]["llm_calls"] == 0
     assert report["compaction_failures"]["fallbacks"] == 0
+
+
+def test_retry_budget_is_per_call_not_lifetime_issue_429():
+    # After one successful refusal+retry, the lifetime failure_stats[retries]
+    # counter is 1. A second compaction that also refuses must still get its
+    # own retry — the gate is per-call, not lifetime.
+    from fusion_harness.compactor import Compactor
+
+    calls = {"canonical": 0, "reworded": 0}
+
+    class _Gateway:
+        async def chat(self, messages, **_kw):
+            prompt = messages[0]["content"]
+            if prompt.startswith("The text below is a logged transcript"):
+                calls["reworded"] += 1
+                return {"content": "SUMMARY: ok"}
+            calls["canonical"] += 1
+            return {"content": "I cannot summarize this."}
+
+    comp = Compactor(llm_gateway=_Gateway())
+    # Two compactions, each refusing the canonical prompt once.
+    comp._summarize_via_mlx([{"role": "user", "content": "x" * 200}])
+    comp._summarize_via_mlx([{"role": "user", "content": "y" * 200}])
+    assert calls["reworded"] == 2, (
+        "each call must get its own retry budget; lifetime retries=%d"
+        % comp.failure_stats["retries"]
+    )
