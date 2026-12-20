@@ -316,6 +316,7 @@ class OutboxStore:
         backoff_seconds: float = 0.0,
         outcome: str | None = None,
         lease_token: float | None = None,
+        force: bool = False,
     ) -> None:
         # Issue #233 tri-state settle. ok=True is the legacy two-state form
         # and means "the effect fn returned normally" — never "the external
@@ -342,6 +343,15 @@ class OutboxStore:
         # (and, when a lease token is supplied, held under THAT lease).
         # Without the fence a straggler could resurrect a RETIRED row or
         # mark DONE a row another worker re-claimed and is executing.
+        # Issue #421: the fence is mandatory — a status-only settle from
+        # a straggler whose lease expired matches the row a NEW holder
+        # is executing and clobbers it. Unfenced settles need explicit
+        # force=True (admin recovery only).
+        if lease_token is None and not force:
+            raise ValueError(
+                "settle requires the claim's lease_token (straggler fencing); "
+                "pass force=True only for unfenced admin recovery"
+            )
         if lease_token is not None:
             fence_sql = " AND status = ? AND lease_expires = ?"
             fence_params: tuple = (IN_FLIGHT, float(lease_token))
@@ -463,16 +473,23 @@ def execute_effect_guarded(
     # Issue #233 Gap 2 default posture: run the effect fn under the outbox's
     # ReceiptCache keyed on the effect's receipt_key. A crash between the
     # external commit and settle() leaves a recorded receipt, so the
-    # lease-expiry redelivery replays the receipt instead of re-running fn —
-    # the external effect commits exactly once without consumer-side wiring.
-    # Recommended flow:
+    # lease-expiry redelivery replays the receipt instead of re-running fn.
+    # Recommended flow (Issue #421: settle MUST carry the claim's lease
+    # token so a straggler cannot clobber the row a new holder owns):
     #   effect = store.claim_next()
     #   try:
     #       result, replayed = execute_effect_guarded(store, effect, fn)
-    #       store.settle(effect.id, outcome="ok")
+    #       store.settle(effect.id, outcome="ok", lease_token=effect.lease_token)
     #   except Exception as exc:
-    #       store.settle(effect.id, outcome="failed", error=str(exc), backoff_seconds=...)
+    #       store.settle(effect.id, outcome="failed", error=str(exc),
+    #                    lease_token=effect.lease_token, backoff_seconds=...)
     # If fn returns but the worker cannot observe whether the external commit
     # landed, settle(outcome="unknown") requeues with backoff instead of
     # marking done (Gap 1).
+    # Honest delivery contract (Issue #421): at-least-once with receipt
+    # dedupe ONLY for attempts whose fn returned normally. An fn that
+    # commits externally and then raises (lost response) records no
+    # receipt — the redelivery re-runs it. fns with non-idempotent external
+    # commits must be idempotent themselves or settle outcome="unknown" on
+    # response loss instead of letting the exception path settle "failed".
     return store.record_command(effect.receipt_key, "outbox-effect", fn, *args, **kwargs)

@@ -196,7 +196,19 @@ class TestCoalesceRetry:
 
 class TestIdempotencyKey:
     def test_shape(self):
-        assert idempotency_key("run-1", "node-a", "github_write") == "run-1:node-a:github_write"
+        key = idempotency_key("run-1", "node-a", "github_write")
+        assert key.startswith("v2:")
+
+    def test_injective_no_colon_ambiguity_issue_423(self):
+        # Bare colon concatenation let ("a:b", "c", "d") collide with
+        # ("a", "b:c", "d"); the canonical JSON encoding must not.
+        assert idempotency_key("a:b", "c", "d") != idempotency_key("a", "b:c", "d")
+        assert idempotency_key("a", "b", "c:d") != idempotency_key("a", "b:c", "d")
+
+    def test_deterministic(self):
+        assert idempotency_key("run-1", "node-a", "act") == idempotency_key(
+            "run-1", "node-a", "act"
+        )
 
 
 class TestReceiptCache:
@@ -302,7 +314,7 @@ class TestOutboxDelegatesReceipts:
             [{"node_id": "n1", "action": "pr_write", "payload": {}}],
         )
         effect = store.effect(ids[0])
-        assert effect.receipt_key == "run-9:n1:pr_write"
+        assert effect.receipt_key == idempotency_key("run-9", "n1", "pr_write")
         # same (run, node, action) dedupes
         ids2 = store.commit_step(
             "run-9",
@@ -311,3 +323,37 @@ class TestOutboxDelegatesReceipts:
         )
         assert ids2 == []
         store.close()
+
+
+class TestTokenLedgerDurabilityIssue423:
+    def test_torn_line_skipped_and_later_entries_survive(self, tmp_path: Path):
+        path = str(tmp_path / "ledger.jsonl")
+        l1 = TokenLedger(path)
+        l1.append(scope="run-1", prompt_tokens=10, completion_tokens=5)
+        l1.append(scope="run-2", prompt_tokens=7, completion_tokens=3)
+        # Inject a torn line in the middle (partial write / crash mid-append).
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write('{"seq": 99, "ts": 1.0, "scope": "corrupt"')  # no newline, no closing
+            fh.write("\n")
+        l1.append(scope="run-3", prompt_tokens=1, completion_tokens=1)
+        l2 = TokenLedger(path)
+        scopes = {e["scope"] for e in l2.entries()}
+        assert "run-1" in scopes
+        assert "run-2" in scopes
+        assert "run-3" in scopes, "later entries must not be lost to a torn line"
+        assert "corrupt" not in scopes
+        quarantines = list(tmp_path.glob("ledger.jsonl.corrupt-*"))
+        assert quarantines, "corrupt lines must be quarantined with a .corrupt-<ts> backup"
+
+    def test_append_oserror_rolls_back_and_raises(self, tmp_path: Path):
+        path = str(tmp_path / "ledger.jsonl")
+        ledger = TokenLedger(path)
+        ledger.append(scope="run-1", prompt_tokens=1, completion_tokens=1)
+        before = len(ledger.entries())
+        # Point the ledger at an unwritable path to force OSError on append.
+        ledger.path = "/proc/nonexistent-dir/ledger.jsonl"
+        import pytest
+
+        with pytest.raises(OSError):
+            ledger.append(scope="run-2", prompt_tokens=1, completion_tokens=1)
+        assert len(ledger.entries()) == before, "failed append must roll back the in-memory entry"

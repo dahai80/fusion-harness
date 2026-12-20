@@ -244,6 +244,13 @@ class ScopedPermissionEngine:
             else:
                 child_level = requested
         child_engine = ScopedPermissionEngine(level=child_level, clock=self._clock)
+        # Issue #424: floors must compose across generations. Building the
+        # child's floor only from self._rules dropped the parent's inherited
+        # _floor_denies at depth 2, letting a grandchild widen a restriction
+        # the grandparent had pinned. Merge the parent's floors in as well.
+        parent_denies = [r for r in self._rules if r.allowed is False]
+        seen = {id(r) for r in parent_denies}
+        parent_denies = parent_denies + [r for r in self._floor_denies if id(r) not in seen]
         child_engine._floor_denies = [
             ScopedPermission(
                 subject=r.subject,
@@ -252,8 +259,7 @@ class ScopedPermissionEngine:
                 allowed=False,
                 expires_at=r.expires_at,
             )
-            for r in self._rules
-            if r.allowed is False
+            for r in parent_denies
         ]
         child_engine._floor_level = self.level
         child_engine.high_risk = self.high_risk
@@ -405,7 +411,21 @@ class ScopedPermissionEngine:
             allowed=bool(approve),
         )
         self._rules_append(rule)
-        self._save_queue()
+        try:
+            self._save_queue()
+        except Exception:
+            # Issue #424: the in-memory state mutated before the durable
+            # save. On failure, restore the pending item and drop the rule
+            # we appended so memory and the durable queue stay consistent
+            # instead of silently diverging.
+            with self._lock:
+                self._pending[approval_id] = item
+                try:
+                    self._rules.remove(rule)
+                except ValueError:
+                    pass
+            logger.error("approval resolve persist failed id=%s", approval_id)
+            raise
         logger.info("approval resolved id=%s approve=%s", approval_id, approve)
         return True
 

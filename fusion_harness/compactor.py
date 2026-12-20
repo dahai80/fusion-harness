@@ -433,6 +433,14 @@ class Compactor:
         # branch counted in failure_stats for the A/B gate.
         self.failure_stats["llm_calls"] += 1
         self._compaction_mode = "llm"
+        # Issue #429: the retry gate must use a per-call counter, not the
+        # lifetime failure_stats["retries"] telemetry counter — otherwise
+        # the first successful refusal+retry pins retries==1 forever and
+        # every later refusal skips the retry branch for the process
+        # lifetime. max_retries is a per-call budget; failure_stats
+        # remains lifetime telemetry.
+        max_retries = self.failure_stats.get("max_retries", 1)
+        call_retries = 0
         try:
             if self._llm_budget_exhausted():
                 self.failure_stats["fallbacks"] += 1
@@ -442,10 +450,11 @@ class Compactor:
             content = self._mlx_chat(prompt)
             self._meter_llm(prompt, content)
             reason = self._classify_summary_failure(content)
-            if reason and self.failure_stats["retries"] < self.failure_stats.get("max_retries", 1):
+            if reason and call_retries < max_retries:
                 logger.warning("mlx compaction summary %s, retrying with reworded prompt", reason)
                 self.failure_stats[reason] += 1
                 self.failure_stats["retries"] += 1
+                call_retries += 1
                 if self._llm_budget_exhausted():
                     self.failure_stats["fallbacks"] += 1
                     logger.warning(

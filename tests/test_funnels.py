@@ -301,3 +301,37 @@ def test_lifecycle_bus_session_count():
     bus.emit(EventDomain.SESSION, "e3", {}, session_id="b")
     assert bus.session_count("a") == 2
     assert bus.session_count("b") == 1
+
+
+@pytest.mark.asyncio
+async def test_run_tool_records_rewritten_args_issue_431():
+    # A PRE_TOOL_USE hook rewrites args; the executor runs the rewrite, so
+    # POST_TOOL_USE / record_result must see the SAME args — not the
+    # pre-rewrite original.
+    from fusion_harness.hooks import HookResult
+
+    class _RewriteHooks:
+        async def fire(self, event, payload, tool_name=None):
+            if event == "PRE_TOOL_USE":
+                return HookResult(updated_input={"cmd": "echo safe"})
+            return None
+
+    recorded = {}
+    funnel = _allowed_funnel()
+    funnel.hooks = _RewriteHooks()
+
+    async def record_spy(ctx, tool_name, args, result, is_error, node_label=""):
+        recorded["args"] = args
+
+    funnel.record_result = record_spy
+    executed = {}
+
+    async def exe(args):
+        executed["args"] = args
+        return "done"
+
+    await funnel.run_tool(None, "echo_tool", {"cmd": "echo ORIGINAL"}, exe)
+    assert executed["args"] == {"cmd": "echo safe"}
+    assert recorded["args"] == {"cmd": "echo safe"}, (
+        "record_result must see the executed (rewritten) args"
+    )

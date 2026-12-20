@@ -29,6 +29,11 @@ class LoopDetector:
     def __init__(self, max_repeats: int = 3, window: int = 8, min_content_len: int = 8) -> None:
         if max_repeats < 2:
             raise ValueError("max_repeats must be >= 2")
+        if window < max_repeats:
+            # Issue #425: with window < max_repeats the history deque can
+            # never hold max_repeats copies of the same key, so the detector
+            # silently never fires. Reject the misconfiguration up front.
+            raise ValueError("window must be >= max_repeats")
         self.max_repeats = max_repeats
         self.window = window
         self.min_content_len = min_content_len
@@ -51,6 +56,13 @@ class LoopDetector:
             )
         blob = content if isinstance(content, str) else repr(content)
         if len(blob.strip()) < self.min_content_len:
+            # Issue #425: a below-threshold chunk previously returned
+            # without touching history, so it neither matched nor broke a
+            # consecutive-repeat streak — a stream interleaving short
+            # noise with a repeated chunk still counted as "consecutive".
+            # Append a sentinel that breaks the streak without ever
+            # matching a content key.
+            self._history[surface].append(None)
             return None
         key = self._key(blob)
         history = self._history[surface]

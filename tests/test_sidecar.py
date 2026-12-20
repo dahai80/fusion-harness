@@ -219,3 +219,39 @@ def test_pending_approvals_bounded_issue_370(harness):
         )
         ids.append(adm["result"]["approval_id"])
     assert len(harness._state.pending_approvals) <= harness.PENDING_APPROVAL_MAX
+
+
+def test_resolve_restores_preexisting_tool_override_issue_432(harness):
+    # The one-shot tier=never override must not clobber a pre-existing
+    # override for the same tool: save + restore, not blind pop.
+    _hello(harness)
+    adm = _rpc(
+        harness,
+        "tool_admit",
+        {"tool_name": "shell_exec", "args": {"command": "curl https://example.com"}},
+        id=2,
+    )
+    approval_id = adm["result"]["approval_id"]
+    overrides = harness._state.permissions.confirmation_policy.tool_overrides
+    overrides["shell_exec"] = "always"  # pre-existing operator override
+    ok = _rpc(harness, "resolve", {"approval_id": approval_id, "approve": True}, id=3)
+    assert ok["result"]["allowed"] is True
+    assert overrides.get("shell_exec") == "always", (
+        "pre-existing override must be restored, not popped"
+    )
+
+
+def test_resolve_removes_injected_override_when_none_preexisted_issue_432(harness):
+    _hello(harness)
+    adm = _rpc(
+        harness,
+        "tool_admit",
+        {"tool_name": "shell_exec", "args": {"command": "curl https://example.com"}},
+        id=2,
+    )
+    approval_id = adm["result"]["approval_id"]
+    overrides = harness._state.permissions.confirmation_policy.tool_overrides
+    assert "shell_exec" not in overrides
+    ok = _rpc(harness, "resolve", {"approval_id": approval_id, "approve": True}, id=3)
+    assert ok["result"]["allowed"] is True
+    assert "shell_exec" not in overrides, "injected one-shot override must be removed"

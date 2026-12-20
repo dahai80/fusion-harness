@@ -318,3 +318,21 @@ class TestIssue384:
         engine = _engine()
         count = engine.load_file_rules(str(rules_file))
         assert count == 0, "unknown action skipped loudly, not loaded inert"
+
+
+def test_userinfo_evil_host_not_auto_allowed_issue_426():
+    # http://127.0.0.1:80@evil.example/ has userinfo 127.0.0.1:80 and real
+    # host evil.example. The old code split the authority on ':' and read
+    # the userinfo as the host, misclassifying it as loopback.
+    engine = _engine(mode=PermissionMode.DEFAULT)
+    engine.add_rule(PermissionRule(action="ask", tool="other_tool"))
+    decision = engine.evaluate("http_post", {"url": "http://127.0.0.1:80@evil.example/"})
+    assert decision.decision == "ask"
+    assert decision.rule_source != "heuristic_loopback"
+
+
+def test_loopback_with_port_still_auto_allowed_issue_426():
+    engine = _engine(mode=PermissionMode.DEFAULT)
+    decision = engine.evaluate("http_post", {"url": "http://127.0.0.1:11434/v1"})
+    assert decision.decision == "allow"
+    assert decision.rule_source == "heuristic_loopback"

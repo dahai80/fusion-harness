@@ -345,7 +345,14 @@ class Harnessd:
         # silently inheriting the grant for the rest of the session. The
         # FULL admission chain still applies on the confirm path (budget,
         # hooks, plan gate, content scan).
-        self._state.permissions.confirmation_policy.tool_overrides[tool_name] = "never"
+        # Issue #432: the one-shot tier=never override must not clobber a
+        # pre-existing override for this tool. Save the previous value
+        # (including absence) and restore it in finally instead of blindly
+        # popping, which deleted a pre-existing entry.
+        overrides = self._state.permissions.confirmation_policy.tool_overrides
+        _MISSING = object()
+        previous = overrides.get(tool_name, _MISSING)
+        overrides[tool_name] = "never"
         try:
             outcome = await self._state.tool_funnel.admit(
                 _Ctx(params),
@@ -357,7 +364,10 @@ class Harnessd:
                 can_confirm=True,
             )
         finally:
-            self._state.permissions.confirmation_policy.tool_overrides.pop(tool_name, None)
+            if previous is _MISSING:
+                overrides.pop(tool_name, None)
+            else:
+                overrides[tool_name] = previous
         result = outcome.to_dict()
         if outcome.allowed:
             result["granted_tool"] = tool_name
