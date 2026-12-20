@@ -320,3 +320,40 @@ class TestIssue376:
         assert _scope_match("exact:/tmp/build", "/tmp/build") is True
         assert _scope_match("exact:/tmp/build", "/tmp/build2") is False
         assert _scope_match("exact:/tmp/build", "") is False
+
+
+class TestFloorInheritanceAndResolveRollbackIssue424:
+    def test_grandchild_inherits_grandparent_floor(self):
+        # Issue #424: child() built floors only from self._rules, so a
+        # grandchild lost the floor the grandparent had pinned.
+        grandparent = _engine()
+        grandparent.grant(ScopedPermission(subject="shell_exec", allowed=False))
+        parent = grandparent.child()
+        grandchild = parent.child()
+        assert grandchild.check("shell_exec") == "deny"
+
+    def test_grandchild_cannot_widen_grandparent_deny(self):
+        grandparent = _engine()
+        grandparent.grant(ScopedPermission(subject="file_input", allowed=False))
+        parent = grandparent.child()
+        grandchild = parent.child()
+        grandchild.grant(ScopedPermission(subject="file_input", allowed=True))
+        assert grandchild.check("file_input") == "deny", "inherited floor is irrevocable"
+
+    def test_resolve_persist_failure_rolls_back(self, tmp_path):
+        store = CheckpointStore(str(tmp_path / "cp.db"))
+        eng = ScopedPermissionEngine(checkpoint_store=store, clock=lambda: 1000.0)
+        approval_id = eng.pending("shell_exec", resource="/tmp/x", reason="test")
+        pending_before = eng.list_pending()
+        assert any(p["id"] == approval_id for p in pending_before)
+
+        # Force _save_queue to fail AFTER the in-memory mutation.
+        def boom():
+            raise OSError("disk full")
+
+        eng._save_queue = boom
+        with pytest.raises(OSError):
+            eng.resolve(approval_id, approve=True)
+        # Pending item restored, no rule leaked.
+        assert any(p["id"] == approval_id for p in eng.list_pending())
+        assert not any(r.subject == "shell_exec" for r in eng.rules())
