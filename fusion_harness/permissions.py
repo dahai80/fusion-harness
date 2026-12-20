@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import time
+import urllib.parse
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -68,12 +69,24 @@ def _paths_in_args(args: Any) -> list[str]:
 
 def _loopback_only(args: Any) -> bool:
     blob = _serialize_args(args)
-    hosts = _URL_RE.findall(blob)
-    if not hosts:
+    authorities = _URL_RE.findall(blob)
+    if not authorities:
         return False
-    for host in hosts:
-        hostname = host.split(":")[0].lower()
-        if hostname not in _LOOPBACK_HOSTS:
+    for authority in authorities:
+        # The regex captures only the authority (host[:port][@...]); prepend
+        # a scheme so urlsplit parses it as an absolute URL.
+        try:
+            parsed = urllib.parse.urlsplit("http://" + authority)
+        except ValueError:
+            # Issue #426: malformed URL — stay conservative, do not
+            # auto-allow. urlsplit raises on e.g. invalid IPv6 literals.
+            return False
+        hostname = (parsed.hostname or "").lower()
+        # urlsplit strips userinfo and the port, so
+        # 127.0.0.1:80@evil.example resolves to evil.example, not
+        # 127.0.0.1 (issue #426). Unknown / empty hostnames stay
+        # conservative (ask).
+        if not hostname or hostname not in _LOOPBACK_HOSTS:
             return False
     return True
 
