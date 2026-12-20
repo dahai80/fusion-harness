@@ -112,3 +112,35 @@ class TestFunnelWiring:
         await funnel.admit(_Ctx(), "shell_exec", dict(args))
         events = [e.event for e in funnel.lifecycle.replay()]
         assert "tool_loop_detected" in events
+
+
+class TestLoopDetectorConfigIssue425:
+    def test_window_smaller_than_max_repeats_rejected(self):
+        import pytest
+
+        from fusion_harness.stream_guard import LoopDetector
+
+        with pytest.raises(ValueError, match="window must be >= max_repeats"):
+            LoopDetector(max_repeats=4, window=2)
+
+    def test_short_chunk_breaks_consecutive_streak(self):
+        from fusion_harness.stream_guard import LoopDetector
+
+        det = LoopDetector(max_repeats=3, window=8, min_content_len=8)
+        # Two long repeats, a short noise chunk, then a third long repeat
+        # would have fired if the short chunk did not break the streak.
+        det.observe("text", "repeated-content-AAAA")
+        det.observe("text", "repeated-content-AAAA")
+        det.observe("text", "ok")  # below min_content_len
+        event = det.observe("text", "repeated-content-AAAA")
+        assert event is None, "short chunk must break the consecutive-repeat streak"
+
+    def test_consecutive_long_repeats_still_fire(self):
+        from fusion_harness.stream_guard import LoopDetector
+
+        det = LoopDetector(max_repeats=3, window=8, min_content_len=8)
+        det.observe("text", "repeated-content-AAAA")
+        det.observe("text", "repeated-content-AAAA")
+        event = det.observe("text", "repeated-content-AAAA")
+        assert event is not None
+        assert event["repeats"] >= 3
