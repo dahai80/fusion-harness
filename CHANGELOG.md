@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.70.2
+version: 0.70.3
 updated: 2026-12-19
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,15 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.70.3 (2026-12-20)
+
+### Fixed
+
+- Audit hardening batch (PR #412, one commit per issue):
+  - Finish subscriptions (#407): `FinishSubscriptionStore` persists atomically (tmp + fsync + `os.replace`) — a crash mid-write can no longer truncate the state file, and a corrupt file is quarantined as `.corrupt-<ts>` with a loud error instead of silently discarding every watch and pending notification. `register`/`unregister`/`notify`/`ack` roll back the in-memory mutation and raise on persist failure, so a caller never observes a confirmed mutation that is not on disk and acked notifications cannot resurrect as duplicate deliveries after restart.
+  - Termination provenance (#408): the guard-forced stop record is pinned on first force — `check_turn` after the stop returns it, never a later agent-side narrative record; `check_delivery` is a no-op once stopped, so a late deadline check no longer overwrites `terminal_reason` from `cap:turns` to `termination_failure`. `CancellationRegistry._cancelled` is compacted to `MAX_CANCELLED_TOKENS` (10000, oldest evicted) instead of growing one token per cancelled turn forever.
+  - Genealogy lineage (#409): `GenealogyDAG.add` with an unknown parent fingerprint raises instead of silently storing an orphan that never links even after the parent arrives; duplicate `(component, fingerprint)` parent matches raise instead of first-match-wins; one corrupt jsonl line is skipped and counted loudly rather than unloading the whole history in the constructor.
 
 ## 0.70.2 (2026-12-19)
 
