@@ -213,8 +213,7 @@ class TestFinishSubscriptionDurability:
         recovered = FinishSubscriptionStore(state_dir=str(tmp_path))
         assert recovered.pending() == [], "truncated file quarantined, not partially loaded"
         assert os.path.exists(str(store._path) + ".corrupt-0") or any(
-            p.name.startswith("finish_subscriptions.json.corrupt-")
-            for p in tmp_path.iterdir()
+            p.name.startswith("finish_subscriptions.json.corrupt-") for p in tmp_path.iterdir()
         ), "corrupt file preserved for operator review"
 
     def test_failed_register_persist_rolls_back_and_raises(self, tmp_path):

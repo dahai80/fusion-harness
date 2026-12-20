@@ -89,7 +89,8 @@ class GenealogyDAG:
             candidates = self._by_fp.get((component, parent_fingerprint), [])
             if not candidates:
                 raise ValueError(
-                    "unknown parent fingerprint %r for component %r" % (parent_fingerprint, component)
+                    "unknown parent fingerprint %r for component %r"
+                    % (parent_fingerprint, component)
                 )
             if len(candidates) > 1:
                 raise ValueError(

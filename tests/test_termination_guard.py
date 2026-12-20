@@ -133,7 +133,7 @@ class TestStopRecordProvenance:
         forced2 = guard.check_turn(tokens_used=0)
         assert forced is None
         assert forced2 is not None and forced2.decision == "forced"
-        agent_rec = guard.record_stop_decision("stop", "model says done")
+        guard.record_stop_decision("stop", "model says done")
         # Once stopped, every check_turn returns the pinned forced record —
         # never the agent's later narrative record.
         assert guard.check_turn(tokens_used=0) is forced2

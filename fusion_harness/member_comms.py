@@ -265,7 +265,9 @@ class FinishSubscriptionStore:
         except Exception as exc:
             # Issue #407: a corrupt state file is quarantined loudly, not
             # silently discarded with every watch and pending notification.
-            logger.error("finish subscription recover failed: %s — quarantining %s", exc, self._path)
+            logger.error(
+                "finish subscription recover failed: %s — quarantining %s", exc, self._path
+            )
             try:
                 os.replace(self._path, "%s.corrupt-%d" % (self._path, int(self._clock())))
             except OSError as move_exc:
