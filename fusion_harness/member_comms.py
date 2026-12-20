@@ -149,8 +149,18 @@ class FinishSubscriptionStore:
         if not caller or not child:
             raise ValueError("caller and child are required")
         entry = {"caller": caller, "child": child, "topic": topic, "registered_at": self._clock()}
+        previous = self._watch.get((caller, child))
         self._watch[(caller, child)] = entry
-        self._persist()
+        try:
+            self._persist()
+        except Exception:
+            # Issue #407: a failed persist must not confirm the mutation —
+            # roll back so memory and disk stay consistent.
+            if previous is None:
+                self._watch.pop((caller, child), None)
+            else:
+                self._watch[(caller, child)] = previous
+            raise
         logger.info(
             "finish subscription registered caller=%s child=%s topic=%s", caller, child, topic
         )
@@ -159,7 +169,11 @@ class FinishSubscriptionStore:
     def unregister(self, caller: str, child: str) -> bool:
         removed = self._watch.pop((caller, child), None)
         if removed:
-            self._persist()
+            try:
+                self._persist()
+            except Exception:
+                self._watch[(caller, child)] = removed
+                raise
         return removed is not None
 
     def watchers(self, child: str) -> List[str]:
@@ -184,7 +198,12 @@ class FinishSubscriptionStore:
             self._pending[notification_id] = record
             created.append(dict(record))
         if created:
-            self._persist()
+            try:
+                self._persist()
+            except Exception:
+                for notification_id in (r["notification_id"] for r in created):
+                    self._pending.pop(notification_id, None)
+                raise
             logger.info("finish notifications enqueued child=%s count=%d", child, len(created))
         return created
 
@@ -194,7 +213,13 @@ class FinishSubscriptionStore:
             logger.info("ack ignored notification=%s caller=%s", notification_id, caller)
             return False
         del self._pending[notification_id]
-        self._persist()
+        try:
+            self._persist()
+        except Exception:
+            # Issue #407: reporting ack=True on a failed persist would let
+            # the notification resurrect after restart (duplicate delivery).
+            self._pending[notification_id] = record
+            raise
         logger.info("finish notification acked id=%s caller=%s", notification_id, caller)
         return True
 
@@ -216,15 +241,20 @@ class FinishSubscriptionStore:
         return [dict(record) for record in self._pending.values()]
 
     def _persist(self) -> None:
+        # Issue #407: atomic replacement (tmp + fsync + os.replace) — a
+        # crash mid-write must never truncate the live state file.
+        # Persist failures propagate so callers never observe a
+        # confirmed mutation that is not on disk.
         if not self._state_dir:
             return
-        try:
-            os.makedirs(self._state_dir, exist_ok=True)
-            data = {"watch": list(self._watch.values()), "pending": list(self._pending.values())}
-            with open(self._path, "w", encoding="utf-8") as fh:
-                json.dump(data, fh, ensure_ascii=False)
-        except Exception as exc:
-            logger.error("finish subscription persist failed: %s", exc)
+        os.makedirs(self._state_dir, exist_ok=True)
+        data = {"watch": list(self._watch.values()), "pending": list(self._pending.values())}
+        tmp = self._path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, self._path)
 
     def _recover(self) -> None:
         if not self._state_dir or not os.path.exists(self._path):
@@ -233,7 +263,13 @@ class FinishSubscriptionStore:
             with open(self._path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
         except Exception as exc:
-            logger.error("finish subscription recover failed: %s", exc)
+            # Issue #407: a corrupt state file is quarantined loudly, not
+            # silently discarded with every watch and pending notification.
+            logger.error("finish subscription recover failed: %s — quarantining %s", exc, self._path)
+            try:
+                os.replace(self._path, "%s.corrupt-%d" % (self._path, int(self._clock())))
+            except OSError as move_exc:
+                logger.error("finish subscription quarantine failed: %s", move_exc)
             return
         for entry in data.get("watch", []):
             self._watch[(entry["caller"], entry["child"])] = entry
