@@ -660,7 +660,11 @@ class ToolFunnel:
                 logger.warning("provenance tag failed tool=%s err=%s", tool_name, e)
         if self.security_intel is not None:
             await self.security_intel.push_decision(tool_name, "allow", reason=result_str[:200])
-        await self.record_result(ctx, tool_name, args, result_str, is_error, node_label)
+        # Issue #431: record what actually executed. A PRE_TOOL_USE hook may
+        # have rewritten args (outcome.args); the executor ran the rewrite,
+        # so POST_TOOL_USE / record_result must see the same args — not the
+        # pre-rewrite original.
+        await self.record_result(ctx, tool_name, outcome.args, result_str, is_error, node_label)
         return result_str, is_error
 
     async def record_result(
@@ -1117,11 +1121,24 @@ class LLMFunnel:
             try:
                 from fusion_harness.post_llm_push import build_post_llm_event
 
-                prompt_total = int(usage.get("prompt_tokens", 0) or 0)
-                completion_total = int(usage.get("completion_tokens", 0) or 0)
+                # Issue #431: use the module's own extractor so Anthropic-
+                # style usage (input_tokens / output_tokens / cache_*_input
+                # _tokens) is counted the same way billable_prompt_tokens
+                # counts it. Hand-extracting only OpenAI-style keys yielded
+                # prompt_total=0 and a NEGATIVE metered_tokens (0 - cached),
+                # which build_post_llm_event rejects, dropping the whole
+                # settlement row inside the swallowed except.
+                extracted_total, extracted_cached = CacheTelemetry._extract(usage)
+                prompt_total = (
+                    int(usage.get("prompt_tokens", 0) or 0)
+                    or int(usage.get("input_tokens", 0) or 0)
+                    or extracted_total
+                )
+                completion_total = int(
+                    usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
+                )
                 # Issue #378 F4: same extraction as CacheTelemetry — nested
                 # OpenAI prompt_tokens_details.cached_tokens was reported 0.
-                _, extracted_cached = CacheTelemetry._extract(usage)
                 cached = extracted_cached or int(usage.get("prompt_cached", 0) or 0)
                 event = build_post_llm_event(
                     # Issue #400: the settlement key must be unique per
@@ -1143,7 +1160,7 @@ class LLMFunnel:
                     model=model,
                     metered_tokens=per_call_metered
                     if per_call_metered is not None
-                    else prompt_total - cached + completion_total,
+                    else max(0, prompt_total - cached) + completion_total,
                     raw_tokens=prompt_total + completion_total,
                     cached_tokens=cached,
                     generation_duration_ms=0,

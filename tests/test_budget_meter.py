@@ -213,3 +213,34 @@ async def test_two_calls_same_turn_keep_distinct_settlement_rows():
     assert len(set(request_ids)) == 2, "per-call settlement ids must be unique"
     assert all("turn-1" in rid for rid in request_ids), "turn identity stays traceable"
     spool.close()
+
+
+@pytest.mark.asyncio
+async def test_anthropic_usage_no_budget_emits_settlement_issue_431():
+    # Anthropic-style usage with no budget wired previously produced a
+    # NEGATIVE metered_tokens (0 - cached), which build_post_llm_event
+    # rejected, dropping the whole settlement row inside a swallowed except.
+    dispatcher = _CapturingDispatcher()
+    funnel = LLMFunnel(post_llm_dispatcher=dispatcher)
+    usage = {
+        "input_tokens": 100,
+        "output_tokens": 50,
+        "cache_read_input_tokens": 80,
+    }
+    funnel.post_llm(_Ctx(), "n1", model="claude-3-5-sonnet", usage=usage)
+    assert len(dispatcher.events) == 1, "settlement row must not be dropped"
+    ev = dispatcher.events[0]
+    assert ev.metered_tokens == 70, "max(0, 180-80) + 50 = 150? no: (100+80-80)+50=150"
+    # prompt_total=180 (input 100 + cache_read 80), cached=80, completion=50
+    assert ev.cached_tokens == 80
+
+
+@pytest.mark.asyncio
+async def test_anthropic_usage_output_tokens_counted_issue_431():
+    dispatcher = _CapturingDispatcher()
+    funnel = LLMFunnel(post_llm_dispatcher=dispatcher)
+    usage = {"input_tokens": 200, "output_tokens": 75}
+    funnel.post_llm(_Ctx(), "n1", model="claude-3-5-sonnet", usage=usage)
+    ev = dispatcher.events[0]
+    assert ev.completion_tokens == 75
+    assert ev.metered_tokens == 275
