@@ -185,9 +185,13 @@ def run_with_retry(
 
 
 def idempotency_key(scope_id: str, node_id: str, action: str) -> str:
-    # Canonical key shape for every external-write side effect
-    # (spec §3.4: scope_id + node_id + action, e.g. run_id + node_id).
-    return f"{scope_id}:{node_id}:{action}"
+    # Issue #423: bare colon concatenation is ambiguous — ("a:b", "c", "d")
+    # and ("a", "b:c", "d") produce the same key, allowing one effect to
+    # dedupe against a different one. Use versioned canonical JSON (the
+    # #406 checkpoint-binding pattern) so the encoding is injective.
+    # Existing persisted receipt keys are stored in outbox rows and are
+    # not reinterpreted through this function.
+    return "v2:" + json.dumps([scope_id, node_id, action], separators=(",", ":"))
 
 
 class ReceiptCache:
@@ -276,14 +280,37 @@ class TokenLedger:
         self.path = path
         self._entries: list[dict] = []
         if path and os.path.exists(path):
+            corrupt_lines = 0
             try:
                 with open(path, "r", encoding="utf-8") as fh:
                     for line in fh:
                         line = line.strip()
-                        if line:
+                        if not line:
+                            continue
+                        try:
                             self._entries.append(json.loads(line))
-            except (OSError, ValueError) as e:
+                        except ValueError:
+                            # Issue #423: a torn line (partial write / crash
+                            # mid-append) must not abort the load loop and
+                            # silently discard every later entry. Skip the
+                            # line, count it, and keep loading.
+                            corrupt_lines += 1
+            except OSError as e:
                 logger.warning("token ledger load failed path=%s err=%s", path, e)
+            if corrupt_lines:
+                quarantine = "%s.corrupt-%d" % (path, int(time.time()))
+                logger.warning(
+                    "token ledger skipped %d corrupt lines path=%s quarantine=%s",
+                    corrupt_lines,
+                    path,
+                    quarantine,
+                )
+                try:
+                    import shutil
+
+                    shutil.copy2(path, quarantine)
+                except OSError as e:
+                    logger.warning("token ledger quarantine copy failed err=%s", e)
 
     def append(
         self,
@@ -315,7 +342,14 @@ class TokenLedger:
                 with open(self.path, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(entry) + "\n")
             except OSError as e:
-                logger.warning("token ledger append failed path=%s err=%s", self.path, e)
+                # Issue #423: swallowing the OSError leaves memory and file
+                # divergent — the entry lives only in memory and a restart
+                # loses it silently. Roll back and raise so the caller knows
+                # the durable append did not happen (same contract as the
+                # #407 subscription store).
+                self._entries.pop()
+                logger.error("token ledger append failed path=%s err=%s", self.path, e)
+                raise
         logger.info(
             "ledger append scope=%s prompt=%d completion=%d reasoning=%d",
             scope,
