@@ -114,3 +114,50 @@ def test_stop_decision_provenance_logged():
     assert "fake_role_tag" in rec.injection_flags["completion_self_report"]
     assert "tool_result" not in rec.injection_flags
     assert all(r.to_record()["decision"] for r in guard.decisions)
+
+
+class TestStopRecordProvenance:
+    # Issue #408: the guard-forced record is pinned and terminal reasons
+    # are never overwritten after a stop fires.
+
+    def _guard(self, **kw):
+        from fusion_harness.termination_guard import TerminationGuard
+
+        defaults = {"max_turns": 2, "max_tokens": 10**9}
+        defaults.update(kw)
+        return TerminationGuard(**defaults)
+
+    def test_check_turn_returns_forced_record_after_agent_stop_record(self):
+        guard = self._guard(max_turns=2)
+        forced = guard.check_turn(tokens_used=0)
+        forced2 = guard.check_turn(tokens_used=0)
+        assert forced is None
+        assert forced2 is not None and forced2.decision == "forced"
+        agent_rec = guard.record_stop_decision("stop", "model says done")
+        # Once stopped, every check_turn returns the pinned forced record —
+        # never the agent's later narrative record.
+        assert guard.check_turn(tokens_used=0) is forced2
+        assert guard.check_turn(tokens_used=0) is forced2
+        assert guard.check_turn(tokens_used=0).decision == "forced"
+
+    def test_late_delivery_check_does_not_overwrite_terminal_reason(self):
+        guard = self._guard(max_turns=3, delivery_deadline_turns=2)
+        guard.check_turn(tokens_used=0)
+        guard.check_turn(tokens_used=0)
+        guard.check_turn(tokens_used=0)
+        assert guard.terminal_reason == "cap:turns"
+        rec = guard.check_delivery(artifact_present=False)
+        assert rec is None, "delivery check is a no-op once stopped"
+        assert guard.terminal_reason == "cap:turns", "reason not overwritten"
+        from fusion_harness.termination_guard import TERMINAL_TASK_FAILED
+
+        assert guard.classify_terminal(delivered=False, task_ok=False) == TERMINAL_TASK_FAILED
+
+    def test_cancellation_registry_bounds_cancel_history(self):
+        from fusion_harness.cancellation import MAX_CANCELLED_TOKENS, CancellationRegistry
+
+        reg = CancellationRegistry()
+        for i in range(MAX_CANCELLED_TOKENS + 500):
+            token = reg.begin_turn("s", "t%d" % i)
+            reg.cancel(token)
+        assert len(reg._cancelled) == MAX_CANCELLED_TOKENS, "history compacted to the cap"
