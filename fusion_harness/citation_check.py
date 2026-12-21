@@ -80,26 +80,49 @@ def verify_citation(
     lookup: Callable[[str], Optional[Dict[str, Any]]],
 ) -> VerificationResult:
     """Verify one citation against the source API via `lookup(source_id)`
-    returning {title, authors, year} or None when not found."""
+    returning {title, authors, year} or None when not found. Fail-closed:
+    incomplete metadata on EITHER side, or an unparseable year, is a
+    verification failure, never a silent pass (issue #438)."""
     if not record.source_id:
         return VerificationResult(record.ref_id, False, "missing source_id")
+    missing = [
+        name
+        for name, value in (
+            ("title", record.title),
+            ("authors", record.authors),
+            ("year", record.year),
+        )
+        if not value
+    ]
+    if missing:
+        return VerificationResult(record.ref_id, False, "missing metadata: %s" % ", ".join(missing))
     found = lookup(record.source_id)
     if found is None:
         return VerificationResult(
             record.ref_id, False, "source API returned not-found (possible hallucination)"
         )
+    partial = [name for name in ("title", "authors", "year") if not found.get(name)]
+    if partial:
+        return VerificationResult(
+            record.ref_id, False, "source API returned partial metadata: %s" % ", ".join(partial)
+        )
     title_sim = _title_similarity(record.title, found.get("title", ""))
-    if record.title and title_sim < TITLE_SIMILARITY_FLOOR:
+    if title_sim < TITLE_SIMILARITY_FLOOR:
         return VerificationResult(
             record.ref_id,
             False,
             "title mismatch (similarity %.2f < %.2f)" % (title_sim, TITLE_SIMILARITY_FLOOR),
         )
-    if record.authors and not _authors_match(record.authors, found.get("authors", [])):
+    if not _authors_match(record.authors, found.get("authors", [])):
         return VerificationResult(record.ref_id, False, "author mismatch")
-    if record.year and found.get("year") and int(record.year) != int(found["year"]):
+    try:
+        record_year = int(record.year)
+        found_year = int(found["year"])
+    except (TypeError, ValueError) as exc:
+        return VerificationResult(record.ref_id, False, "malformed year: %s" % exc)
+    if record_year != found_year:
         return VerificationResult(
-            record.ref_id, False, "year mismatch: %d vs %d" % (record.year, found["year"])
+            record.ref_id, False, "year mismatch: %d vs %d" % (record_year, found_year)
         )
     return VerificationResult(record.ref_id, True)
 

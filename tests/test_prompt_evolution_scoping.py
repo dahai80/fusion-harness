@@ -76,3 +76,29 @@ def test_scoping_never_changes_gate_decision():
     assert off["keeps"] == on["keeps"]
     assert off["rounds"][0]["verdict"] == on["rounds"][0]["verdict"]
     assert off["rounds"][0]["delta"] == on["rounds"][0]["delta"]
+
+
+def test_kept_round_setup_digest_records_incumbent_vs_candidate():
+    from fusion_harness.prompt_evolution import setup_digest
+
+    mem = EvolutionMemory()
+
+    def score_fn(prompt, fixture):
+        return 1.2 if prompt.endswith("-mutated") else 1.0
+
+    fixtures = [{"name": "f%d" % i} for i in range(6)]
+    evolve_prompt(
+        incumbent="seed",
+        fixtures=fixtures,
+        propose=lambda prompt, failures, lessons: {
+            "prompt": prompt + "-mutated",
+            "rationale": "test mutation",
+        },
+        score_fn=score_fn,
+        memory=mem,
+        rounds=1,
+        trials=2,
+    )
+    record = mem._records[-1]
+    digest = record.eval_context["setup_digest"]
+    assert digest == setup_digest("compaction:prompt", "seed", "seed-mutated", fixtures, score_fn)

@@ -4,11 +4,13 @@ injection recording, invariant checks (FSM / tenant leak / 429 fires),
 scaled soak run with terminal convergence."""
 
 import json
+import os
 import tempfile
 import time
 
 
 from fusion_harness.chaos import (
+    InvariantChecker,
     ABORTED,
     DELIVERED,
     DELIVERED_DEGRADED,
@@ -18,7 +20,6 @@ from fusion_harness.chaos import (
     ChaosError,
     ChaosOrchestrator,
     FaultAction,
-    InvariantChecker,
     ScriptedFaultInjector,
     SoakReport,
     submit_with_backoff,
@@ -112,7 +113,9 @@ def test_soak_scaled_passes_with_mix():
         retry_base_sec=0.01,
         seed=7,
     )
-    report = ChaosOrchestrator(config, submit, state_reader=lambda: artifacts).run()
+    report = ChaosOrchestrator(
+        config, submit, state_reader=lambda: artifacts, rss_reader=lambda pid: 0
+    ).run()
     assert report.passed, report.violations
     assert report.submitted > 20, "sustained load for the window"
     assert report.rejected_429 > 0, "bounded queue actually fired 429"
@@ -140,7 +143,9 @@ def test_soak_with_kill_fault_records_without_violation():
         seed=3,
         enforce_admission_429=False,
     )
-    report = ChaosOrchestrator(config, submit, fault_injector=injector).run()
+    report = ChaosOrchestrator(
+        config, submit, fault_injector=injector, rss_reader=lambda pid: 0
+    ).run()
     assert report.passed, report.violations
     assert "kill9" in executed
     assert report.faults_executed[0]["kind"] == "kill9"
@@ -211,7 +216,7 @@ def test_report_jsonl_persist(tmp_path=None):
     config = ChaosConfig(
         concurrency=4, max_queue_depth=10, duration_sec=0.3, seed=1, enforce_admission_429=False
     )
-    report = ChaosOrchestrator(config, submit).run()
+    report = ChaosOrchestrator(config, submit, rss_reader=lambda pid: 0).run()
     write_report(report, path)
     loaded = json.loads(open(path, encoding="utf-8").read().strip())
     assert loaded["passed"] is True
@@ -286,5 +291,65 @@ def test_orchestrator_enforce_soak_mix_gates_pass():
         seed=11,
         enforce_admission_429=False,
     )
-    relaxed = ChaosOrchestrator(default, submit).run()
+    relaxed = ChaosOrchestrator(default, submit, rss_reader=lambda pid: 0).run()
     assert relaxed.passed, relaxed.violations
+
+
+def test_rss_invariant_invoked_with_self_pid_during_run():
+    seen_pids = []
+
+    def submit(job_id, payload):
+        return {"state": DELIVERED, "job_id": job_id}
+
+    config = ChaosConfig(
+        duration_sec=0.3, concurrency=2, retry_base_sec=0.01, seed=3, enforce_admission_429=False
+    )
+    checker = InvariantChecker(rss_cap_mb=999999, rss_reader=lambda pid: seen_pids.append(pid) or 0)
+    report = ChaosOrchestrator(config, submit, checker=checker).run()
+    assert report.passed, report.violations
+    assert os.getpid() in seen_pids, "RSS invariant must be checked against the orchestrator PID"
+
+
+def test_rss_violation_fails_soak_report():
+    def submit(job_id, payload):
+        return {"state": DELIVERED, "job_id": job_id}
+
+    config = ChaosConfig(
+        duration_sec=0.3, concurrency=2, retry_base_sec=0.01, seed=3, enforce_admission_429=False
+    )
+    checker = InvariantChecker(rss_cap_mb=1, rss_reader=lambda pid: 99999999)
+    report = ChaosOrchestrator(config, submit, checker=checker).run()
+    assert not report.passed
+    assert any(v.check == "rss_cap" for v in report.violations)
+
+
+def test_default_rss_reader_units_platform_correct(monkeypatch):
+    import resource
+    import sys
+
+    class _FakeUsage:
+        ru_maxrss = 200 * 1024 * 1024
+
+    monkeypatch.setattr(resource, "getrusage", lambda who: _FakeUsage())
+    if sys.platform == "darwin":
+        monkeypatch.setattr(
+            resource, "getrusage", lambda who: type("U", (), {"ru_maxrss": 100 * 1024 * 1024})()
+        )
+        under = InvariantChecker(rss_cap_mb=150).check_rss(os.getpid())
+        assert under is None, "100MB usage must pass a 150MB cap on macOS (ru_maxrss is bytes)"
+        monkeypatch.setattr(
+            resource, "getrusage", lambda who: type("U", (), {"ru_maxrss": 200 * 1024 * 1024})()
+        )
+        over = InvariantChecker(rss_cap_mb=150).check_rss(os.getpid())
+        assert over is not None, "200MB usage must exceed a 150MB cap on macOS"
+    else:
+        monkeypatch.setattr(
+            resource, "getrusage", lambda who: type("U", (), {"ru_maxrss": 100 * 1024})()
+        )
+        under = InvariantChecker(rss_cap_mb=150).check_rss(os.getpid())
+        assert under is None, "100MB usage must pass a 150MB cap on Linux (ru_maxrss is KB)"
+        monkeypatch.setattr(
+            resource, "getrusage", lambda who: type("U", (), {"ru_maxrss": 200 * 1024})()
+        )
+        over = InvariantChecker(rss_cap_mb=150).check_rss(os.getpid())
+        assert over is not None, "200MB usage must exceed a 150MB cap on Linux"
