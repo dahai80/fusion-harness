@@ -83,9 +83,16 @@ def test_service_dispatch_post_llm():
     assert resp.get("id") == 1
     assert resp.get("ok") is True
     assert resp.get("event_id") == "r3"
-    hello = svc.dispatch_line(json.dumps({
-        "jsonrpc": "2.0", "id": 2, "method": "hello", "params": {},
-    }).encode())
+    hello = svc.dispatch_line(
+        json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "hello",
+                "params": {},
+            }
+        ).encode()
+    )
     assert hello.get("ok") is True
     assert hello.get("protocol")
     assert hello.get("version")
@@ -166,6 +173,7 @@ def test_probe_timeout_refuses_startup_and_preserves_socket():
     import socket as _socket
     from unittest.mock import patch
     from fusion_harness.service import HarnessService
+
     sock_path = "/tmp/rfc012-probe-timeout.sock"
     try:
         os.unlink(sock_path)
