@@ -104,7 +104,7 @@ Start the shared harness service (all consumers connect to this single daemon):
 python -m fusion_harness.service
 ```
 
-Socket path: `$FUSION_HOME/run/harness.sock` (override: `FUSION_HARNESS_SOCKET`).
+Flags: `--socket <path>` (default: `FUSION_HARNESS_SOCKET` or `$FUSION_HOME/run/harness.sock`), `--db <path>` (default: `~/.fusion-harness/usage.db` — usage survives daemon restarts). The daemon runs until SIGTERM/SIGINT and unlinks its socket on exit.
 
 Supported methods: `hello`, `post_llm`, `pre_llm`, `usage.query`, `gates.query`, `tool_admit`, `approval.resolve`.
 
