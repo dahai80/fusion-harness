@@ -96,6 +96,22 @@ Every call skipped this way logs `permission enforcement DISABLED via ...` — n
 deployment is silently unarmed. See [docs/contract.md](docs/contract.md) §5 for
 the full environment variable table.
 
+## Shared UDS daemon
+
+Start the shared harness service (all consumers connect to this single daemon):
+
+```bash
+python -m fusion_harness.service
+```
+
+Socket path: `$FUSION_HOME/run/harness.sock` (override: `FUSION_HARNESS_SOCKET`).
+
+Supported methods: `hello`, `post_llm`, `pre_llm`, `usage.query`, `gates.query`, `tool_admit`, `approval.resolve`.
+
+**Single-owner rule**: a second daemon start on a live socket is refused (the first daemon keeps serving). Only stale sockets (no process listening) are unlinked.
+
+**Worker attribution (RFC-012)**: when the gateway sends `trace_context.agent_name` on a `post_llm` event, the ledger records `source = "agent:<name>"` so dashboards separate worker spend from brain spend. Older gateways without `agent_name` keep working — `source` falls back to the provider string.
+
 ## Install
 
 From PyPI:
