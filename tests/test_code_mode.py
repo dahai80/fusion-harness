@@ -360,3 +360,34 @@ class TestZeroModelCalls:
         ).read()
         for banned in ("llm_gateway", "MLXClient", "mlx_client", ".chat(", "compactor"):
             assert banned not in src
+
+
+class TestIssue420:
+    def test_retry_reexecutes_original_script_not_traceback(self):
+        exec_r = _Executor(fail_times=1)
+        turn = CodeModeTurn(TOOLS, exec_r)
+        out = turn.run("```python\nresult = read_note(note_id='n1')\n```", {})
+        assert out.ok is True
+        assert exec_r.scripts[1] == exec_r.scripts[0]
+        assert "Traceback" not in exec_r.scripts[1]
+
+    def test_open_call_is_not_ignored(self):
+        turn = _turn()
+        out = turn.run("```python\nresult = open('/etc/passwd')\n```", {})
+        assert out.ok is False
+        assert "unknown function 'open'" in out.error
+
+    def test_description_with_triple_quotes_compiles(self):
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "tricky",
+                    "description": 'Use """carefully""" and end with quote"',
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        ]
+        out = render_stubs(tools)
+        compile(out, "<stubs>", "exec")
+        assert "def tricky() -> Any:" in out

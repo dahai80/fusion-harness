@@ -17,6 +17,8 @@ import json
 import logging
 import os
 import threading
+
+from fusion_harness.durability import atomic_write_json
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -177,10 +179,9 @@ class HumanGate:
                 )
 
     def _persist(self) -> None:
-        tmp = self._path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump([asdict(q) for q in self._questions.values()], fh, ensure_ascii=False)
-        os.replace(tmp, self._path)
+        atomic_write_json(
+            self._path, [asdict(q) for q in self._questions.values()], ensure_ascii=False
+        )
 
     # ---------- asking ----------
 

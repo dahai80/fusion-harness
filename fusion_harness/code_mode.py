@@ -106,7 +106,10 @@ def render_stubs(tools) -> str:
                 )
         lines.append("def %s(%s) -> Any:" % (name, ", ".join(sig_parts)))
         if desc:
-            lines.append('    """%s"""' % desc)
+            safe_desc = desc.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+            if safe_desc.endswith('"'):
+                safe_desc += " "
+            lines.append('    """%s"""' % safe_desc)
         lines.append("    # returns: %s" % _shape_hint(fn))
         lines.append("    ...")
         lines.append("")
@@ -264,7 +267,9 @@ class CodeModeTurn:
                     iteration,
                     last_error,
                 )
-                script = "Traceback (most recent call last):\n%s\n" % last_error
+                # Keep executing the ORIGINAL script: the loop is a
+                # transient-failure retry. Feeding traceback text back as
+                # code executed SyntaxErrors instead (issue #420).
         return CodeModeTurnResult(
             ok=False, error=last_error, iterations=self.max_iterations, called_tools=called
         )
@@ -285,7 +290,6 @@ class CodeModeTurn:
                 "set",
                 "sum",
                 "sorted",
-                "open",
                 "isinstance",
             ):
                 seen.append(m.group(1))

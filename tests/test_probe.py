@@ -122,3 +122,20 @@ def test_input_validation():
     session = HarnessSession("o", log_path="/tmp/probe-test.jsonl")
     with pytest.raises(ProbeError):
         session.run_cmd_gate("CODING", "empty", [])
+
+
+def test_timeout_captures_both_stream_tails(tmp_path):
+    session = _session(tmp_path)
+    result = session.run_cmd_gate(
+        "TESTING",
+        "slow",
+        [
+            "python3",
+            "-c",
+            "import sys; print('stdout-before-timeout'); sys.stderr.write('stderr-before-timeout\\n'); sys.stdout.flush(); import time; time.sleep(30)",
+        ],
+        timeout_sec=1,
+    )
+    assert not result.passed and result.timed_out and result.exit_code == 124
+    assert "stdout-before-timeout" in (result.failure_summary or "")
+    assert "stderr-before-timeout" in (result.failure_summary or "")
