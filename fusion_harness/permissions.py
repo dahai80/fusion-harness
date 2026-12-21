@@ -349,6 +349,9 @@ def _serialize_args(args: Any) -> str:
         return str(args)
 
 
+_LEGACY_FILE_DEFAULT = object()
+
+
 class PermissionEngine:
     def __init__(
         self,
@@ -357,6 +360,7 @@ class PermissionEngine:
         readonly_tools: set[str] | None = None,
         plan_readonly_tools: set[str] | None = None,
         confirmation_policy: ConfirmationPolicy | None = None,
+        permission_file: Path | None | str | object = _LEGACY_FILE_DEFAULT,
     ):
         self.mode = self._normalize_mode(mode)
         # #9: tier-aware confirmation, evaluated inside the engine.
@@ -385,13 +389,21 @@ class PermissionEngine:
         for rule in rules or []:
             self.add_rule(rule, layer=rule.layer)
         try:
-            loaded = self.load_file_rules(PERMISSIONS_FILE)
-            if loaded:
-                logger.info("loaded %d permission rules from %s", loaded, PERMISSIONS_FILE)
+            if permission_file is _LEGACY_FILE_DEFAULT:
+                # Legacy default resolved at call time so the module constant
+                # stays patchable in tests and embedders.
+                permission_file = PERMISSIONS_FILE
+            if permission_file is not None:
+                # HARN-003: the agent-studio file is a legacy default, not a
+                # kernel constant. Inject an explicit path per product or pass
+                # None so a caller never inherits another product's policy.
+                loaded = self.load_file_rules(Path(permission_file))
+                if loaded:
+                    logger.info("loaded %d permission rules from %s", loaded, permission_file)
         except Exception as exc:
-            logger.warning("failed to load permission file %s: %s", PERMISSIONS_FILE, exc)
+            logger.warning("failed to load permission file %s: %s", permission_file, exc)
         if not self.is_armed():
-            # 审计 P-14: unarmed engine used to pass through silently. Keep the
+            # Audit P-14: unarmed engine used to pass through silently. Keep the
             # legacy default for compatibility but make it loud and opt-outable
             # (FUSION_PERMISSION_PASSTHROUGH=0 turns passthrough into ask).
             if self.passthrough_enabled():
@@ -719,7 +731,7 @@ class PermissionEngine:
         return out
 
     def save_to_file(self, path: Path | None = None) -> bool:
-        # 审计 P-5: persist ALL three layers (global/graph/node) so layered
+        # Audit P-5: persist ALL three layers (global/graph/node) so layered
         # rules survive restarts. Each rule keeps its layer in its own dict.
         target = Path(path) if path else PERMISSIONS_FILE
         try:

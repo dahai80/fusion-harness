@@ -15,6 +15,12 @@ logger = logging.getLogger(__name__)
 
 HOOKS_CONFIG_PATH = Path.home() / ".fusion-agent-studio" / "hooks.json"
 
+# Sentinel for "keep the legacy default config resolution". Pass an explicit
+# Path to inject a product-owned hooks file, or None to disable the legacy
+# default entirely (HARN-003: a caller must not implicitly inherit the
+# agent-studio hooks policy).
+_UNSET = object()
+
 _DECORATOR_REGISTRY: list = []
 
 # 审计 P-3: 安全门事件在异常/超预算时必须 fail-closed. 跳过不等于放行。
@@ -125,12 +131,14 @@ class HookEngine:
         self,
         auto_register_decorators: bool = True,
         max_fire_ms: float | None = None,
+        hooks_config=(_UNSET),
     ):
         self._hooks: dict[str, list[HookConfig]] = {}
         self._decorator_consumed = 0
         if max_fire_ms is None:
             max_fire_ms = float(os.environ.get("FUSION_HOOK_MAX_MS", "50"))
         self.max_fire_ms = max_fire_ms
+        self._hooks_config = hooks_config
         if auto_register_decorators:
             n = self.flush_decorator_registry()
             if n:
@@ -153,7 +161,14 @@ class HookEngine:
         )
 
     def load_from_config(self, path=None) -> None:
-        path = Path(path or HOOKS_CONFIG_PATH)
+        if path is not None:
+            path = Path(path)
+        elif self._hooks_config is _UNSET:
+            path = HOOKS_CONFIG_PATH
+        elif self._hooks_config is None:
+            return
+        else:
+            path = Path(self._hooks_config)
         if not path.exists():
             return
         try:
