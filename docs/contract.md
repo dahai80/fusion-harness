@@ -14,7 +14,13 @@ source_of_truth:
   - docs/contract.md
 ---
 # fusion-harness Kernel Contract
-Version: 1.0 (matches fusion-harness 0.2.0) — the behavior every runtime built on this kernel (Python consumers directly, the TypeScript implementation in fusion-code) must reproduce. Tests in this repo are the executable form of this contract.
+Contract version: 0.3.0 — the behavior every runtime built on this kernel (Python consumers directly, the TypeScript implementation in fusion-code) must reproduce. Tests in this repo are the executable form of this contract.
+
+Version mapping (declared, not frozen — these evolve independently):
+- **Package semver** (`pyproject.toml`, currently 0.70.x): consumer-facing release cadence; minor bumps may add sections here without kernel behavior changes.
+- **KERNEL_VERSION** (`fusion_harness/__init__.py`, currently `0.33.0`): the kernel behavior snapshot this contract pins. Any change to `KERNEL_VERSION` requires reviewing the sections below against actual behavior; `tests/test_contract_version_pinning.py` fails when the pinned value disappears from this doc.
+- **Contract version** (frontmatter `version` and the `Contract version:` line above, currently 0.3.0): bumps only when contract semantics change. Section headers annotate the package version that introduced each behavior.
+- The public Python surface is the root package: `from fusion_harness import ...` against `__all__`. Submodules are internal; root exports of the core components below (funnels, permission/hook engines, compactor, gate/session types) are pinned by test.
 ## 1. Funnel Semantics
 `ToolFunnel.admit()` is the single entry point for every tool call. Order IS the contract, deny-first:
 1. **lifecycle** `tool.before` emitted
