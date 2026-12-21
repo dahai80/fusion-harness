@@ -97,7 +97,20 @@ class ParallelTeam:
         raw = await asyncio.gather(*tasks, return_exceptions=True)
         results: List[SubagentResult] = []
         for spec, item in zip(specs, raw):
-            if isinstance(item, Exception):
+            if isinstance(item, asyncio.CancelledError):
+                # Issue #443: a canceled child task surfaces as a raw
+                # CancelledError (BaseException, not Exception) — it must
+                # never enter List[SubagentResult] or status aggregation.
+                logger.error("team member canceled name=%s", spec.name)
+                results.append(
+                    SubagentResult(
+                        subagent_id="unknown",
+                        name=spec.name,
+                        status="failed",
+                        error="team member canceled",
+                    )
+                )
+            elif isinstance(item, Exception):
                 logger.error("team member failed name=%s err=%s", spec.name, item)
                 results.append(
                     SubagentResult(

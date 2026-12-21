@@ -203,3 +203,67 @@ def test_policy_diff():
     assert len(diff["added"]) == 1
     assert diff["removed"] == []
     assert diff["unchanged_count"] == 3
+
+
+def _oversized_value(marker):
+    return "x" * 4096 + marker
+
+
+def test_oversized_deny_contains_sees_full_value():
+    doc = base_policy(
+        rules=[
+            {
+                "effect": "deny",
+                "tools": ["shell_exec"],
+                "constraints": [{"arg": "command", "op": "contains", "value": "FORBIDDEN"}],
+            }
+        ]
+    )
+    engine = PolicyEngine([doc])
+    verdict, _ = engine.evaluate("shell_exec", {"command": _oversized_value("FORBIDDEN")})
+    assert verdict == "deny"
+
+
+def test_oversized_deny_matches_glob_sees_full_value():
+    doc = base_policy(
+        rules=[
+            {
+                "effect": "deny",
+                "tools": ["shell_exec"],
+                "constraints": [{"arg": "command", "op": "matches_glob", "value": "*abc*"}],
+            }
+        ]
+    )
+    engine = PolicyEngine([doc])
+    verdict, _ = engine.evaluate("shell_exec", {"command": _oversized_value("abc")})
+    assert verdict == "deny"
+
+
+def test_oversized_guarded_allow_not_contains_falls_to_ask():
+    doc = base_policy(
+        rules=[
+            {
+                "effect": "allow",
+                "tools": ["shell_exec"],
+                "constraints": [{"arg": "command", "op": "not_contains", "value": "FORBIDDEN"}],
+            }
+        ]
+    )
+    engine = PolicyEngine([doc])
+    verdict, _ = engine.evaluate("shell_exec", {"command": _oversized_value("FORBIDDEN")})
+    assert verdict == "ask"
+
+
+def test_oversized_clean_value_still_allowed():
+    doc = base_policy(
+        rules=[
+            {
+                "effect": "allow",
+                "tools": ["shell_exec"],
+                "constraints": [{"arg": "command", "op": "not_contains", "value": "FORBIDDEN"}],
+            }
+        ]
+    )
+    engine = PolicyEngine([doc])
+    verdict, _ = engine.evaluate("shell_exec", {"command": _oversized_value("safe")})
+    assert verdict == "allow"

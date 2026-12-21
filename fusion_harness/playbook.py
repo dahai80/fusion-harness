@@ -127,10 +127,12 @@ class Playbook:
     def trace(self, entry_id: str) -> List[str]:
         """All originating episodes for an entry (add + every update)."""
         episodes: List[str] = []
-        n = 0
-        for op in self.ops:
+        for n, op in enumerate(self.ops, start=1):
             if op.op == "add":
-                n += 1
+                # Issue #442: apply()/render() derive add entry IDs from the
+                # global operation position — trace() must use the same
+                # indexing or adds after an intervening delete/update lose
+                # their provenance.
                 current_id = "%s-e%d" % (self.name, n)
                 if current_id == entry_id:
                     episodes.extend(op.episodes)
