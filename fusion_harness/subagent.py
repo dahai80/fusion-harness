@@ -12,6 +12,7 @@ Child narrowing rules (mirror Deadline.child() semantics):
 Only the summary event crosses back to the parent bus.
 """
 
+import asyncio
 import logging
 import re
 import time
@@ -282,6 +283,28 @@ class SubagentRunner:
             )
             self._emit(
                 "subagent_end", {"subagent_id": subagent_id, "status": "failed", "error": str(exc)}
+            )
+            return result
+        except asyncio.CancelledError:
+            # Issue #443: on 3.8+ CancelledError is a BaseException, so the
+            # Exception branch above never sees it — the coroutine escaped
+            # without a SubagentResult or a terminal event, crashing team
+            # aggregation. A canceled child gets an explicit failed result
+            # and its subagent_end pairing; the caller's own cancellation is
+            # unaffected (this handler only fires for THIS task's cancel).
+            logger.warning("subagent canceled id=%s name=%s", subagent_id, spec.name)
+            result = SubagentResult(
+                subagent_id=subagent_id,
+                name=spec.name,
+                status="failed",
+                turns=session.turns,
+                tokens_spent=session.tokens_spent,
+                error="subagent canceled",
+                usage=session.usage_snapshot(),
+            )
+            self._emit(
+                "subagent_end",
+                {"subagent_id": subagent_id, "status": "canceled", "error": "subagent canceled"},
             )
             return result
         status = "capped" if session.violations else "completed"

@@ -119,8 +119,12 @@ def _matches_constraint(c: dict, args: dict) -> bool:
     op = c["op"]
     if not isinstance(value, str):
         value = json.dumps(value, sort_keys=True, default=str)
-    if len(value) > MAX_ARG_VALUE_LEN:
-        value = value[:MAX_ARG_VALUE_LEN]
+    # Issue #444: no truncation here. Trimming to MAX_ARG_VALUE_LEN made
+    # contains/not_contains/matches_glob blind to everything past the first
+    # 4 KB, so a deny rule could miss a forbidden suffix and a guarded allow
+    # could match what it was written to exclude. Security predicates always
+    # evaluate the full value; MAX_ARG_VALUE_LEN only caps policy rule values
+    # at validation time (line _validate_constraint).
     try:
         if op == "eq":
             return args[c["arg"]] == expected
