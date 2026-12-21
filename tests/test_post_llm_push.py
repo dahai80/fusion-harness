@@ -245,6 +245,7 @@ def test_partial_fanout_persists_delivery_progress_across_failed_replays():
     dispatcher.dispatch(_event(request_id="r1"))
     assert _wait_received(listener_a, 1)
     a_after_dispatch = len(listener_a.received)
+    assert a_after_dispatch == 1
     assert dispatcher.replay() == 0
     assert spool.size() == 1, "still-undelivered endpoint keeps the event spooled"
     assert len(listener_a.received) == a_after_dispatch, "no duplicate on failed replay"
