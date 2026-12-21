@@ -173,7 +173,14 @@ class HarnessService:
 
     @staticmethod
     def _result(msg_id: Any, result: Dict[str, Any]) -> Dict[str, Any]:
-        return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+        # Wire contract: JSON-RPC envelope for the console decoder PLUS the
+        # legacy top-level fields (ok, event_id, protocol, ...) that the
+        # fusion-gateway rpcResponse decoder reads. Both consumers accept
+        # this superset shape.
+        resp: Dict[str, Any] = {"jsonrpc": "2.0", "id": msg_id, "ok": True}
+        resp.update(result)
+        resp["result"] = result
+        return resp
 
     def dispatch_line(self, line: bytes) -> Optional[Dict[str, Any]]:
         try:

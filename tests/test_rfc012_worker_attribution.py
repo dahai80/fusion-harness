@@ -72,6 +72,19 @@ def test_service_dispatch_post_llm():
     resp = svc.dispatch_line(req)
     assert resp.get("result", {}).get("ok") is True
     assert resp["result"]["event_id"] == "r3"
+    # gateway Spool.send decodes ok/event_id at the TOP LEVEL of the ack
+    # (rpcResponse in fusion-gateway internal/harness/gate.go) — the
+    # JSON-RPC envelope and the legacy fields must both be present.
+    assert resp.get("jsonrpc") == "2.0"
+    assert resp.get("id") == 1
+    assert resp.get("ok") is True
+    assert resp.get("event_id") == "r3"
+    hello = svc.dispatch_line(json.dumps({
+        "jsonrpc": "2.0", "id": 2, "method": "hello", "params": {},
+    }).encode())
+    assert hello.get("ok") is True
+    assert hello.get("protocol")
+    assert hello.get("version")
     rows = svc.ledger.query(session_id="WI-3")["rows"]
     assert len(rows) == 1
     assert rows[0]["source"] == "agent:worker-y"
