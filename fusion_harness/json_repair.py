@@ -19,7 +19,7 @@ Repair ladder (cheapest/most-safe first):
 import json
 import logging
 import re
-from typing import Any, Union
+from typing import Any, List, Union
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +29,6 @@ class JSONRepairError(ValueError):
 
 
 _FENCE_RE = re.compile(r"^\s*```[a-zA-Z0-9_-]*\s*\n(.*?)\n?```\s*$", re.DOTALL)
-_TRAILING_COMMA_RE = re.compile(r",(\s*[}\]])")
 _SINGLE_QUOTE_RE = re.compile(r"'((?:[^'\\]|\\.)*)'")
 
 
@@ -106,7 +105,41 @@ def _single_to_double_quotes(text: str) -> str:
 
 
 def _strip_trailing_commas(text: str) -> str:
-    return _TRAILING_COMMA_RE.sub(lambda m: m.group(1), text)
+    """String-aware trailing-comma removal: commas inside JSON string
+    literals are never touched, so content like "ls,}" survives intact."""
+    out: List[str] = []
+    in_string = False
+    escape = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                logger.debug("json_repair: dropping trailing comma at offset %d", i)
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _close_truncated(text: str) -> str:

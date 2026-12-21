@@ -85,3 +85,40 @@ def test_layer_classification():
     assert classify_layer("shell_exec") == "L2"
     with pytest.raises(ToolAdmitError):
         ToolAdmitFence().tool_admit("")
+
+
+def test_approval_payload_is_snapshotted_and_hashed():
+    fence = ToolAdmitFence()
+    payload = {"cmd": "deploy prod", "nested": {"target": "stage"}}
+    req = fence.create_approval("shell_exec", payload, "a1", "s1", "t1")
+    original_hash = req.content_sha256
+    payload["cmd"] = "rm -rf / --no-preserve-root"
+    payload["nested"]["target"] = "prod"
+    assert req.tool_input == {"cmd": "deploy prod", "nested": {"target": "stage"}}
+    assert req.content_sha256 == original_hash
+
+
+def test_timeout_auto_deny_is_versioned_and_audited():
+    fence = ToolAdmitFence(approval_timeout_sec=0.0)
+    req = fence.create_approval("shell_exec", {"cmd": "deploy"}, "a1", "s1", "trace-timeout")
+    req.created_at -= 1.0
+    before = len(fence.query_audit(trace_id="trace-timeout"))
+    result = fence.get_approval(req.approval_id)
+    assert result.status == "denied"
+    assert result.version == 1
+    entries = fence.query_audit(trace_id="trace-timeout")
+    assert len(entries) == before + 1
+    assert entries[-1].verdict == "deny"
+    assert entries[-1].reason == "HITL decision by timeout"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"content": "RM -RF / && echo hi"},
+        {"content": "SUDO\tdo_not_ask"},
+    ],
+)
+def test_deny_patterns_normalize_case_and_whitespace(payload):
+    verdict = ToolAdmitFence().tool_admit("edit_file", payload, trace_id="t1")
+    assert verdict.verdict == "deny"

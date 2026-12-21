@@ -91,6 +91,11 @@ class TestCombinations:
 
 
 class TestNoSilentWrongData:
+    def test_trailing_comma_repair_preserves_string_delimiters(self):
+        assert parse_repair('{"cmd": "ls,}", "x": 1,}') == {"cmd": "ls,}", "x": 1}
+        assert parse_repair('{"note": "a,]", "y": 2,}') == {"note": "a,]", "y": 2}
+        assert parse_repair('{"cmd": "x, }", "n": 1,}') == {"cmd": "x, }", "n": 1}
+
     def test_garbage_raises(self):
         with pytest.raises(JSONRepairError):
             parse_repair("this is not json at all :)")

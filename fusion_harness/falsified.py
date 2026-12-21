@@ -19,10 +19,14 @@ logger = logging.getLogger(__name__)
 def hypothesis_fingerprint(component: str, incumbent: str, candidate: str) -> str:
     """Deterministic identity of an evolution hypothesis: what is being
     changed (component), from what (incumbent prompt), to what (candidate
-    prompt). SHA-256 over NUL-joined fields — prompts may contain any
-    separator characters."""
-    payload = "\x00".join([component, incumbent, candidate])
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    prompt). SHA-256 over netstring-encoded fields — length prefixes make
+    the encoding injective even when prompts contain NUL or delimiter
+    characters."""
+    parts = []
+    for field_value in (component, incumbent, candidate):
+        encoded = field_value.encode("utf-8")
+        parts.append(b"%d:%s," % (len(encoded), encoded))
+    return hashlib.sha256(b"".join(parts)).hexdigest()
 
 
 class FalsifiedLedger:
@@ -34,18 +38,42 @@ class FalsifiedLedger:
         self._path = path
         self._seen = set()
         self._entries: List[Dict[str, Any]] = []
+        self.corrupt_lines = 0
         if path:
+            self._load(path)
+
+    def _load(self, path: str) -> None:
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                lines = fh.readlines()
+        except FileNotFoundError:
+            logger.info("falsified-ledger: no existing ledger at %s", path)
+            return
+        corrupt: List[str] = []
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
             try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    for line in fh:
-                        line = line.strip()
-                        if not line:
-                            continue
-                        row = json.loads(line)
-                        self._seen.add(row["fingerprint"])
-                        self._entries.append(row)
-            except FileNotFoundError:
-                logger.info("falsified-ledger: no existing ledger at %s", path)
+                row = json.loads(line)
+                fingerprint = row["fingerprint"]
+            except (json.JSONDecodeError, KeyError, TypeError):
+                corrupt.append(line)
+                logger.warning("falsified-ledger: corrupt line quarantined from %s", path)
+                continue
+            self._seen.add(fingerprint)
+            self._entries.append(row)
+        if corrupt:
+            self.corrupt_lines = len(corrupt)
+            quarantine_path = "%s.corrupt-%d" % (path, int(time.time()))
+            with open(quarantine_path, "w", encoding="utf-8") as qh:
+                qh.write("\n".join(corrupt) + "\n")
+            logger.warning(
+                "falsified-ledger: quarantined %d corrupt lines from %s to %s",
+                len(corrupt),
+                path,
+                quarantine_path,
+            )
 
     def seen(self, fingerprint: str) -> bool:
         return fingerprint in self._seen
@@ -64,11 +92,11 @@ class FalsifiedLedger:
             "ts": time.time(),
         }
         row.update(fields)
-        self._seen.add(fingerprint)
-        self._entries.append(row)
         if self._path:
             with open(self._path, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row, sort_keys=True) + "\n")
+        self._seen.add(fingerprint)
+        self._entries.append(row)
         logger.info("falsified-ledger: recorded %s (reason=%s)", fingerprint[:12], reason)
 
     @property

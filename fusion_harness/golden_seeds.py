@@ -40,7 +40,10 @@ def load_golden_seeds(path: str = "") -> GoldenSeedSet:
         raise GoldenSeedError("golden seed corpus not found at %s" % target)
     raw = target.read_bytes()
     sha = hashlib.sha256(raw).hexdigest()
-    data = json.loads(raw)
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise GoldenSeedError("golden seed corpus invalid JSON at %s: %s" % (target, exc)) from exc
     seeds = data.get("seeds") or []
     if not seeds:
         raise GoldenSeedError("golden seed corpus is empty")
