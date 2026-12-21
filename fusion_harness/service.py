@@ -89,8 +89,12 @@ class HarnessService:
                 probe.connect(self.socket_path)
                 probe.close()
                 raise RuntimeError("harness socket already in use: %s" % self.socket_path)
-            except (ConnectionRefusedError, FileNotFoundError, OSError):
+            except (ConnectionRefusedError, FileNotFoundError):
                 pass
+            except socket.timeout:
+                raise RuntimeError(
+                    "harness socket unresponsive (probe timeout): %s" % self.socket_path
+                )
             finally:
                 try:
                     probe.close()
