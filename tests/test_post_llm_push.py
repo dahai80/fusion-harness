@@ -66,6 +66,19 @@ class UdsListener(threading.Thread):
         self.sock.close()
 
 
+def _wait_received(listener, count, timeout_sec=5.0):
+    """Poll until the listener thread has captured `count` notifications.
+    Delivery is a synchronous send, but capture happens on the listener
+    thread, so an immediate assertion after dispatch races the accept/recv
+    loop (observed as a flaky 0 == 1 on listener_a.received)."""
+    deadline = time.time() + timeout_sec
+    while len(listener.received) < count:
+        if time.time() > deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 def test_event_payload_contract():
     event = _event(
         abort=True,
@@ -203,6 +216,7 @@ def test_partial_fanout_replay_skips_already_delivered():
     dispatcher.subscribe(tmp + "/b.sock")
     dispatcher.dispatch(_event(request_id="r1"))
     assert spool.size() == 1
+    assert _wait_received(listener_a, 1)
     a_after_dispatch = len(listener_a.received)
     assert a_after_dispatch == 1
     listener_b = UdsListener(tmp + "/b.sock")
@@ -229,6 +243,7 @@ def test_partial_fanout_persists_delivery_progress_across_failed_replays():
     dispatcher.subscribe(tmp + "/a.sock")
     dispatcher.subscribe(tmp + "/b.sock")
     dispatcher.dispatch(_event(request_id="r1"))
+    assert _wait_received(listener_a, 1)
     a_after_dispatch = len(listener_a.received)
     assert dispatcher.replay() == 0
     assert spool.size() == 1, "still-undelivered endpoint keeps the event spooled"
