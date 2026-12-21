@@ -81,6 +81,11 @@ class SkillRetriever:
         max_chars: int = 2000,
         bus: Any = None,
     ) -> None:
+        logger.warning(
+            "SkillRetriever is experimental: no production consumer is wired "
+            "(audit HARN-006; Agent Studio uses its own SkillsStore). Do not "
+            "add new consumers without an explicit wiring decision."
+        )
         self._max_skills = max_skills
         self._max_chars = max_chars
         self._bus = bus

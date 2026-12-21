@@ -159,6 +159,11 @@ class CoverageLedger:
     view (C3: target only labeled shortfalls, never agent non-compliance)."""
 
     def __init__(self) -> None:
+        logger.warning(
+            "CoverageLedger is experimental: no production consumer is wired "
+            "(audit HARN-006; Cowork consumes a separate evolution API). Do "
+            "not add new consumers without an explicit wiring decision."
+        )
         self._counts: Dict[str, Dict[str, int]] = {}
 
     def observe(self, labels: Dict[str, str]) -> None:
