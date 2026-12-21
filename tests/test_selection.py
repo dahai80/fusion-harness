@@ -10,7 +10,30 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "evals"))
 
-from fusion_harness.selection import HoldoutSplit, compare  # noqa: E402
+from fusion_harness.selection import (  # noqa: E402
+    HoldoutSplit,
+    anchor_severity,
+    anchor_violations,
+    compare,
+    noise_band_from_trials,
+)
+
+
+def test_first_fixture_pair_requires_equal_trial_counts():
+    import pytest
+
+    with pytest.raises(ValueError, match="trials per fixture must be equal"):
+        noise_band_from_trials([[0.0, 1.0, 2.0]], [[0.0, 1.0]])
+
+
+def test_anchor_helpers_reject_mismatched_parallel_inputs():
+    import pytest
+
+    anchors = {"f1": 1.0, "f2": 1.0, "f3": 1.0}
+    with pytest.raises(ValueError, match="same length"):
+        anchor_violations(anchors, ["f1", "f2", "f3"], [0.0, 0.0], 0.0)
+    with pytest.raises(ValueError, match="same length"):
+        anchor_severity(anchors, ["f1", "f2", "f3"], [0.0, 0.0], 0.0)
 
 
 def test_identical_scores_inconclusive():

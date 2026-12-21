@@ -535,6 +535,11 @@ def evolve_prompt(
             verdict["underpowered"] = True
         if verdict_class == "falsified" and falsified_ledger is not None:
             falsified_ledger.add(fingerprint, reason=verdict["verdict"], round=r + 1)
+        # Issue #433: digest must capture the COMPARED setup (incumbent vs
+        # candidate) — computed before the keep mutation below, otherwise
+        # kept rounds record candidate-vs-candidate and setups stop being
+        # detectably different.
+        round_setup_digest = setup_digest(component, final_prompt, candidate, fixtures, score_fn)
         if kept:
             final_prompt = candidate
             keeps += 1
@@ -576,9 +581,7 @@ def evolve_prompt(
                         "round": r + 1,
                         "trials": trials,
                         "fixtures": len(fixtures),
-                        "setup_digest": setup_digest(
-                            component, final_prompt, candidate, fixtures, score_fn
-                        ),
+                        "setup_digest": round_setup_digest,
                         **(
                             {"scoped_conditions": verdict["scoped_conditions"]}
                             if "scoped_conditions" in verdict

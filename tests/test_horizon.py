@@ -425,3 +425,30 @@ class TestReplicaAdvisor:
             optimal_replica_bundle(0.3, 0.8, 0.01, -1.0, 5.0)
         with pytest.raises(ValueError):
             optimal_replica_bundle(0.3, 1.0, 0.01, 1.0, 5.0)
+
+
+class TestZeroSilenceCost:
+    def test_optimal_gate_level_zero_silence_cost_returns_no_gate(self):
+        from fusion_harness.horizon import optimal_gate_level
+
+        out = optimal_gate_level(
+            q_hat=0.3,
+            f_hat=0.2,
+            n_stages=4,
+            gate_cost=0.1,
+            intervention_cost=0.5,
+            silence_cost=0.0,
+        )
+        assert out["d_star"] == 0.0
+        assert out["regime"] == "silence_cheap"
+
+    def test_summarize_zero_silence_cost_returns_no_gate(self):
+        from fusion_harness.horizon import StageStats, summarize
+
+        stages = [StageStats("a", attempts=100, failures=10, gate_downgrades=8, gated=True)] * 4
+        out = summarize(
+            stages,
+            cost_params={"gate_cost": 0.1, "intervention_cost": 0.5, "silence_cost": 0.0},
+        )
+        gate = out.get("gate_recommendation") or {}
+        assert gate.get("d_star") == 0.0

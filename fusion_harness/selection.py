@@ -407,6 +407,8 @@ def anchor_severity(
     punishment than equal-magnitude gains deserve reward).
     Returns dict with severity (0.0 = clean), violations list,
     total_loss (unweighted), max_loss (worst single fixture)."""
+    if len(scored_names) != len(candidate_means):
+        raise ValueError("scored_names and candidate_means must be same length")
     violations = []
     total_loss = 0.0
     max_loss = 0.0
@@ -443,6 +445,8 @@ def anchor_violations(
     across accepted rounds (arXiv 2610.40416 TAME Prop 1). Unknown
     fixture names are skipped (fixture set may grow or shrink across
     rounds). Empty list = candidate passes the anchor."""
+    if len(scored_names) != len(candidate_means):
+        raise ValueError("scored_names and candidate_means must be same length")
     return [
         name
         for name, cand_mean in zip(scored_names, candidate_means)
@@ -475,7 +479,7 @@ def noise_band_from_trials(
     for inc_vals, cand_vals in zip(incumbent_trials, candidate_trials):
         if not inc_vals or not cand_vals:
             continue
-        if trials and (len(inc_vals) != trials or len(cand_vals) != trials):
+        if len(inc_vals) != len(cand_vals) or (trials and len(inc_vals) != trials):
             raise ValueError("trials per fixture must be equal")
         trials = len(inc_vals)
         total_var += _pvar(inc_vals) + _pvar(cand_vals)

@@ -16,8 +16,11 @@ Audit: every call is recorded with trace_id; queryable via usage.query
 (#335). Pure stdlib, deterministic.
 """
 
-import fnmatch
+import copy
+import hashlib
+import json
 import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -72,6 +75,7 @@ class ApprovalRequest:
     session_id: str
     trace_id: str
     created_at: float
+    content_sha256: str = ""
     status: str = "pending"
     version: int = 0
     decided_at: float = 0.0
@@ -112,12 +116,22 @@ def classify_layer(tool_name: str) -> str:
     return "L1"
 
 
+def _normalize_text(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip().lower()
+
+
 def _deny_listed(tool_name: str, tool_input: Dict[str, Any]) -> str:
-    haystack = tool_name + " " + " ".join(str(v) for v in tool_input.values())
+    raw = tool_name + " " + " ".join(str(v) for v in tool_input.values())
+    haystack = _normalize_text(raw)
     for pattern in DENY_PATTERNS:
-        if fnmatch.fnmatch(haystack, "*" + pattern + "*") or pattern in haystack:
+        if _normalize_text(pattern) in haystack:
             return pattern
     return ""
+
+
+def _content_sha256(tool_input: Dict[str, Any]) -> str:
+    canonical = json.dumps(tool_input, sort_keys=True, default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class ToolAdmitFence:
@@ -187,14 +201,22 @@ class ToolAdmitFence:
         session_id: str,
         trace_id: str,
     ) -> ApprovalRequest:
+        snapshot = copy.deepcopy(tool_input)
         req = ApprovalRequest(
             approval_id=uuid.uuid4().hex[:16],
             tool_name=tool_name,
-            tool_input=tool_input,
+            tool_input=snapshot,
             agent_id=agent_id,
             session_id=session_id,
             trace_id=trace_id,
             created_at=time.time(),
+            content_sha256=_content_sha256(snapshot),
+        )
+        logger.info(
+            "tool_admit: approval %s created for %s (sha256=%s)",
+            req.approval_id,
+            tool_name,
+            req.content_sha256[:12],
         )
         self._approvals[req.approval_id] = req
         return req
@@ -205,8 +227,17 @@ class ToolAdmitFence:
             return None
         if req.status == "pending" and (time.time() - req.created_at) > self.approval_timeout_sec:
             req.status = "denied"
+            req.version += 1
             req.decided_by = "timeout"
             req.decided_at = time.time()
+            self._audit(
+                req.tool_name,
+                VERDICT_DENY,
+                req.agent_id,
+                req.session_id,
+                req.trace_id,
+                "HITL decision by timeout",
+            )
             logger.info("approval %s auto-denied after timeout", approval_id)
         return req
 

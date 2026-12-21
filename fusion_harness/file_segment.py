@@ -34,6 +34,10 @@ class SegmentPolicy:
     def __post_init__(self) -> None:
         if self.max_bytes_cap <= 0 or self.per_turn_bytes < 0:
             raise SegmentError("cap and per_turn_bytes must be positive/non-negative")
+        if self.max_bytes_cap < 4:
+            raise SegmentError(
+                "max_bytes_cap must be >= 4 to hold any complete UTF-8 sequence (issue #440)"
+            )
 
 
 class SegmentBudget:
@@ -123,6 +127,20 @@ def read_segment(
         data = fh.read(capped)
 
     kept, encoding = _decode_segment(data)
+    if encoding == "utf-8" and not kept:
+        # Issue #440: the admitted window landed inside a multibyte UTF-8
+        # sequence and nothing could be kept — an empty non-eof success
+        # would invite a same-offset retry loop. Fail visible instead.
+        logger.warning(
+            "segment progress stalled file=%s offset=%d admitted=%d "
+            "(cap smaller than next UTF-8 sequence)",
+            file_ref,
+            offset,
+            capped,
+        )
+        out = _result(file_ref, offset, offset, total, "", "utf-8", 0, eof=False)
+        out["progress_stalled"] = True
+        return out
     text = kept.decode("utf-8") if encoding == "utf-8" else base64.b64encode(data).decode("ascii")
     end = offset + len(kept) if encoding == "utf-8" else offset + len(data)
     eof = end >= total
@@ -211,6 +229,8 @@ def render_segment_result(result: dict) -> str:
     )
     if result.get("budget_exhausted"):
         suffix += "\n[budget exhausted for this turn: stop reading this file]"
+    if result.get("progress_stalled"):
+        suffix += "\n[no progress: admitted window is smaller than the next UTF-8 sequence — increase max_bytes or budget]"
     return "%s\n%s%s" % (header, result.get("content", ""), suffix)
 
 

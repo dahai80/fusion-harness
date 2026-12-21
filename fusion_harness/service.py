@@ -83,6 +83,19 @@ class HarnessService:
         if parent:
             os.makedirs(parent, exist_ok=True)
         if os.path.exists(self.socket_path):
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            probe.settimeout(0.5)
+            try:
+                probe.connect(self.socket_path)
+                probe.close()
+                raise RuntimeError("harness socket already in use: %s" % self.socket_path)
+            except (ConnectionRefusedError, FileNotFoundError, OSError):
+                pass
+            finally:
+                try:
+                    probe.close()
+                except OSError:
+                    pass
             os.unlink(self.socket_path)
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._sock.bind(self.socket_path)
@@ -184,6 +197,7 @@ class HarnessService:
                             "gates.query",
                             "tool_admit",
                             "approval.resolve",
+                            "post_llm",
                         ],
                     },
                 )
@@ -195,6 +209,10 @@ class HarnessService:
                 return self._result(msg_id, self.tool_admit(params))
             if method == "approval.resolve":
                 return self._result(msg_id, self.approval_resolve(params))
+            if method == "pre_llm":
+                return self._result(msg_id, self._pre_llm(params))
+            if method == "post_llm":
+                return self._result(msg_id, self._post_llm(params))
             return self._error(msg_id, ERR_METHOD_NOT_FOUND, "unknown method %r" % method)
         except (ToolAdmitError, ValueError) as exc:
             return self._error(msg_id, ERR_INVALID_PARAMS, str(exc))
@@ -306,6 +324,26 @@ class HarnessService:
             "version": req.version,
             "decided_by": req.decided_by,
         }
+
+    def _pre_llm(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """pre_llm: gateway budget probe before an LLM call. With no budget
+        policy wired the shared daemon answers pass — admission stays with
+        the gateway (issue #416)."""
+        budget = int(params.get("budget_tokens", 0) or 0)
+        raw = int(params.get("raw_tokens", 0) or 0)
+        verdict = "deny" if budget > 0 and raw > budget else "pass"
+        logger.info("pre_llm budget=%d raw=%d verdict=%s", budget, raw, verdict)
+        return {"ok": True, "verdict": verdict}
+
+    def _post_llm(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """post_llm: gateway forwards a completed LLM call for ledger recording.
+        Idempotent by request_id (INSERT OR IGNORE)."""
+        event_id = str(params.get("request_id", "") or params.get("event_id", "") or "")
+        if not event_id:
+            raise ValueError("missing request_id/event_id")
+        inserted = self.ledger.record_post_llm(params)
+        logger.info("post_llm event=%s deduped=%s", event_id, not inserted)
+        return {"ok": True, "event_id": event_id, "deduped": not inserted}
 
 
 def start_unix_server(

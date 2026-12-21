@@ -94,3 +94,21 @@ def test_fuzzy_title_allows_minor_rewording():
     rec = CitationRecord("R1", "Attention is all you need!", ["Vaswani"], 2017, "arxiv:2401.12345")
     result = verify_citation(rec, _lookup)
     assert result.verified, "punctuation/case variations tolerated"
+
+
+def test_partial_record_metadata_fails_closed():
+    rec = CitationRecord("R1", "", [], 0, "arxiv:2401.12345")
+    result = verify_citation(rec, _lookup)
+    assert not result.verified and "missing metadata" in result.reason
+
+
+def test_partial_lookup_metadata_fails_closed():
+    rec = CitationRecord("R1", "Attention Is All You Need", ["Vaswani"], 2017, "arxiv:partial")
+    result = verify_citation(rec, lambda sid: {"title": "Attention Is All You Need"})
+    assert not result.verified and "partial metadata" in result.reason
+
+
+def test_malformed_year_fails_closed_not_crash():
+    rec = CitationRecord("R1", "Attention Is All You Need", ["Vaswani"], "20x7", "arxiv:2401.12345")
+    result = verify_citation(rec, _lookup)
+    assert not result.verified and "year" in result.reason

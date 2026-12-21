@@ -90,6 +90,19 @@ class UdsIngestServer:
 
     def start(self) -> None:
         if os.path.exists(self.socket_path):
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            probe.settimeout(0.5)
+            try:
+                probe.connect(self.socket_path)
+                probe.close()
+                raise RuntimeError("harness socket already in use: %s" % self.socket_path)
+            except (ConnectionRefusedError, FileNotFoundError, OSError):
+                pass
+            finally:
+                try:
+                    probe.close()
+                except OSError:
+                    pass
             os.unlink(self.socket_path)
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._sock.bind(self.socket_path)
@@ -170,7 +183,13 @@ class UdsIngestServer:
                 "ok": True,
                 "protocol": PROTOCOL_NAME,
                 "version": PROTOCOL_VERSION,
-                "capabilities": ["post_llm", "pre_llm", "telemetry.subscribe", "batch_write"],
+                "capabilities": [
+                    "post_llm",
+                    "pre_llm",
+                    "telemetry.subscribe",
+                    "batch_write",
+                    "usage.query",
+                ],
             }
         if method == "post_llm":
             result = self.ingest_post_llm(params)
@@ -179,7 +198,43 @@ class UdsIngestServer:
             return self._handle_pre_llm(msg_id, params)
         if method == "telemetry.subscribe":
             return {"id": msg_id, "ok": True, "subscribed": True}
+        if method == "usage.query":
+            return self._handle_usage_query(msg_id, params)
         return {"id": msg_id, "ok": False, "error": "unknown method %r" % method}
+
+    def _handle_usage_query(self, msg_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        """usage.query on the ingest socket — JSON-RPC envelope matching
+        the console client decoder (unlike the legacy {ok:...} shape)."""
+        if self.ledger is None:
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": "internal_error", "message": "usage.query requires a ledger"},
+            }
+        try:
+            out = self.ledger.query(
+                session_id=str(params.get("session_id", "")),
+                trace_id=str(params.get("trace_id", "")),
+                user=str(params.get("user", "")),
+                since=float(params.get("since", 0.0) or 0.0),
+                until=float(params.get("until", 0.0) or 0.0),
+                granularity=str(params.get("granularity", "") or ""),
+                tenant_id=str(params.get("tenant_id", "")),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("ingest usage.query failed: %s", exc)
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": "invalid_params", "message": str(exc)},
+            }
+        rows = []
+        for row in out["rows"]:
+            rows.append(
+                {**row, "ts": row.get("timestamp", 0.0), "session_id": row.get("session_id", "")}
+            )
+        logger.info("ingest usage.query rows=%d", len(rows))
+        return {"jsonrpc": "2.0", "id": msg_id, "result": {"rows": rows, "total": out["total"]}}
 
     def _handle_pre_llm(self, msg_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
         if self.policy is None:

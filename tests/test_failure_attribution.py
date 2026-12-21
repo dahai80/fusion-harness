@@ -115,6 +115,23 @@ def test_pinpointer_unknown_mode_falls_back():
     assert v["cluster"] != "unclustered"
 
 
+def test_pinpointer_out_of_range_step_falls_back_to_best_candidate():
+    def pinpointer(recs, candidates):
+        return (99, MASTMode.UNCLEAR_GOALS.value, 0.9, "hallucinated evidence")
+
+    recs = [
+        _rec("r4", 0, event="tool_call", node="delta", payload={}, ts=1),
+        _rec("r4", 1, event="tool_call", node="delta", payload={"status": "failed"}, ts=2),
+        _rec("r4", 2, event="error", node="beta", payload={"error": "boom"}, ts=3),
+    ]
+    report = FailureAnalyzer(pinpointer=pinpointer).analyze(recs)
+    verdict = report["runs"]["r4"]["verdicts"][0]
+    assert verdict["step"] == 2
+    assert verdict["agent"] == "beta"
+    assert verdict["evidence_distance"] == 0
+    assert "invalid pinpointer step 99" in verdict["evidence"]
+
+
 def test_report_is_json_serializable():
     recs = [_rec("r6", 0, event="error", payload={"error": "timeout hit"}, ts=1)]
     report = FailureAnalyzer().analyze(recs)

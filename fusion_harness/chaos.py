@@ -315,10 +315,13 @@ class InvariantChecker:
         on self."""
         if self.rss_reader is None:
             import resource
+            import sys
 
-            rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            # macOS reports ru_maxrss in BYTES, Linux in KB — normalize to MB.
+            rss_kb = raw / 1024.0 if sys.platform == "darwin" else float(raw)
         else:
-            rss_kb = self.rss_reader(pid)
+            rss_kb = float(self.rss_reader(pid))
         rss_mb = rss_kb / 1024.0
         if rss_mb > self.rss_cap_mb:
             return InvariantViolation(
@@ -614,6 +617,11 @@ class ChaosOrchestrator:
         report.duration_sec = round(time.monotonic() - started, 3)
 
         stats = self.gate.stats()
+        # Issue #434: the zero-OOM invariant was checked nowhere during a
+        # soak — the checker existed but run() never called check_rss.
+        rss_violation = self.checker.check_rss(os.getpid())
+        if rss_violation is not None:
+            report.violations.append(rss_violation)
         report.submitted = seq[0]
         report.admitted = stats["admitted"]
         report.rejected_429 = stats["rejected_429"]

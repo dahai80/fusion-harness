@@ -51,6 +51,16 @@ class GateResult:
             self.recorded_at = datetime.now(timezone.utc).isoformat()
 
 
+def _decode_stream(data: object) -> str:
+    """TimeoutExpired stream attributes may be str, bytes, or None
+    (bytes when the platform buffered before the timeout fired)."""
+    if data is None:
+        return ""
+    if isinstance(data, bytes):
+        return data.decode("utf-8", "replace")
+    return str(data)
+
+
 def _truncate_tail(text: str, max_chars: int) -> str:
     """Keep the LAST max_chars — the error tail carries the highest
     signal-to-noise ratio."""
@@ -120,15 +130,14 @@ class HarnessSession:
         except subprocess.TimeoutExpired as exc:
             timed_out = True
             exit_code = TIMEOUT_EXIT_CODE
-            stderr_tail = _truncate_tail(
-                (
-                    (exc.stderr or "")
-                    if isinstance(exc.stderr, str)
-                    else b"".join(exc.stderr or b"").decode("utf-8", "replace")
-                ),
-                self.max_error_chars,
+            stderr_tail = _truncate_tail(_decode_stream(exc.stderr), self.max_error_chars)
+            stdout_tail = _truncate_tail(_decode_stream(exc.stdout), self.max_error_chars)
+            logger.warning(
+                "cmd gate timed out after %.0fs (stderr=%dB stdout=%dB raw)",
+                timeout_sec,
+                len(exc.stderr or b"" if isinstance(exc.stderr, bytes) else exc.stderr or ""),
+                len(exc.stdout or b"" if isinstance(exc.stdout, bytes) else exc.stdout or ""),
             )
-            stdout_tail = ""
         duration_ms = int((time.monotonic() - started) * 1000)
         duration_ok = True if max_duration_ms is None else duration_ms <= max_duration_ms
         passed = (exit_code == 0) and duration_ok and not timed_out
@@ -143,9 +152,16 @@ class HarnessSession:
                 )
             if exit_code != 0 and not timed_out:
                 parts.append("exit_code=%d" % exit_code)
-            detail = stderr_tail or stdout_tail
-            if detail:
-                parts.append(detail)
+                detail = stderr_tail or stdout_tail
+                if detail:
+                    parts.append(detail)
+            elif timed_out:
+                # Timeout keeps BOTH stream tails — partial progress on each
+                # stream before the kill is the only failure signal left.
+                if stderr_tail:
+                    parts.append(stderr_tail)
+                if stdout_tail and stdout_tail != stderr_tail:
+                    parts.append(stdout_tail)
             failure_summary = _truncate_tail("\n".join(parts), self.max_error_chars)
             logger.warning("cmd gate %s failed: %s", gate_name, (failure_summary or "")[:200])
         else:

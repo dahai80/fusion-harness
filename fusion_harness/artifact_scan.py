@@ -24,6 +24,8 @@ import os
 import re
 import time
 import uuid
+
+from fusion_harness.durability import atomic_write_json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -226,10 +228,7 @@ class ArtifactQuarantine:
             self._entries = self._entries[-self.max_entries :]
         if self.path:
             try:
-                tmp = self.path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    json.dump(self._entries, fh, ensure_ascii=False)
-                os.replace(tmp, self.path)
+                atomic_write_json(self.path, self._entries, ensure_ascii=False)
             except OSError as exc:
                 logger.error("artifact quarantine persist failed: %s", exc)
         logger.info(

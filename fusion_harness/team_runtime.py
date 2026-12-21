@@ -12,6 +12,8 @@ import logging
 import os
 import re
 import threading
+
+from fusion_harness.durability import atomic_write_json
 import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -1167,10 +1169,7 @@ class TeamRuntime:
         path = self._inbox_path(member_name)
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                json.dump(self._inboxes[member_name], fh)
-            os.replace(tmp, path)
+            atomic_write_json(path, self._inboxes[member_name])
             return True
         except OSError as exc:
             logger.warning("inbox persist failed member=%s err=%s", member_name, exc)

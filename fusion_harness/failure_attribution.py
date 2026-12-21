@@ -188,6 +188,32 @@ class FailureAnalyzer:
         last_step = len(recs) - 1
         if self.pinpointer is not None:
             step, mode, confidence, evidence = self.pinpointer(recs, candidates)
+            if not isinstance(step, int) or isinstance(step, bool) or not 0 <= step < len(recs):
+                logger.warning(
+                    "pinpointer returned invalid step %r for run=%s — falling back to best candidate",
+                    step,
+                    run_id,
+                )
+                best = max(candidates, key=lambda c: c.weight)
+                fallback_mode = self._classify(recs, best)
+                verdicts.append(
+                    FailureVerdict(
+                        run_id=run_id,
+                        agent=best.agent,
+                        step=best.step,
+                        mode=fallback_mode.value,
+                        cluster=cluster_of(fallback_mode),
+                        confidence=min(1.0, 0.4 + 0.2 * best.weight),
+                        evidence="invalid pinpointer step %r; fallback: %s" % (step, best.reason),
+                        evidence_distance=max(0, last_step - best.step),
+                    )
+                )
+                return {
+                    "verdicts": [v.to_dict() for v in verdicts],
+                    "responsible_agent": verdicts[0].agent if verdicts else "",
+                    "decisive_moment": self._decisive_moment(candidates, last_step),
+                    "handoff_candidates": self._handoff_candidates(recs, candidates),
+                }
             agent = getattr(recs[step], "node_id", "") if 0 <= step < len(recs) else ""
             try:
                 mode_name = mode if isinstance(mode, str) else mode.value

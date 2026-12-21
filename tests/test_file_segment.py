@@ -376,3 +376,34 @@ class TestZeroModelCalls:
         ).read()
         for banned in ("llm_gateway", "MLXClient", "mlx_client", ".chat(", "compactor"):
             assert banned not in src
+
+
+class TestTinyCapProgress:
+    def test_policy_rejects_cap_below_four(self):
+        with pytest.raises(SegmentError, match=">= 4"):
+            SegmentPolicy(max_bytes_cap=3)
+
+    def test_budget_clamp_below_sequence_returns_stall_marker(self, tmp_path):
+        text = "ab研究发现"
+        p = tmp_path / "t.txt"
+        p.write_text(text, encoding="utf-8")
+        policy = SegmentPolicy(max_bytes_cap=64, per_turn_bytes=3)
+        budget = SegmentBudget(policy)
+        out = read_segment(str(p), policy=policy, budget=budget, turn_id="t1")
+        assert out["bytes"] == 2, "held-back lead byte makes no content progress"
+        assert out["next_offset"] == 2
+        budget2 = SegmentBudget(SegmentPolicy(max_bytes_cap=64, per_turn_bytes=2))
+        out2 = read_segment(str(p), offset=2, policy=budget2.policy, budget=budget2, turn_id="t2")
+        assert out2["bytes"] == 0
+        assert out2["eof"] is False
+        assert out2.get("progress_stalled") is True, "sub-sequence cap must fail visible"
+
+    def test_stall_renders_visible_guidance(self, tmp_path):
+        text = "研究发现"
+        p = tmp_path / "t.txt"
+        p.write_text(text, encoding="utf-8")
+        policy = SegmentPolicy(max_bytes_cap=64, per_turn_bytes=1)
+        budget = SegmentBudget(policy)
+        out = read_segment(str(p), policy=policy, budget=budget, turn_id="t1")
+        rendered = render_segment_result(out)
+        assert "progress" in rendered or "increase" in rendered

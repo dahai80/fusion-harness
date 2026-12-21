@@ -205,6 +205,9 @@ def optimal_gate_level(
     if q_hat <= 0.0:
         logger.info("horizon: q=0, no failures to gate")
         return {"d_star": 0.0, "regime": "no_failures", "p_silent_at_d_star": 0.0}
+    if silence_cost <= 0.0:
+        logger.info("horizon: silence_cost=0 — silence is free, gating never pays")
+        return {"d_star": 0.0, "regime": "silence_cheap", "p_silent_at_d_star": 0.0}
     rhs = (gate_cost + intervention_cost * q_hat * f_hat) / (silence_cost * q_hat * f_hat)
     quiet_ok = (1.0 - q_hat) * (1.0 - beta)
     if rhs >= 1.0:

@@ -18,6 +18,8 @@ import os
 import re
 import threading
 
+from fusion_harness.durability import atomic_write_text
+
 logger = logging.getLogger(__name__)
 
 LINK_PREFIX = "archive://span-"
@@ -75,19 +77,18 @@ class CompactionArchive:
         Append-only — previously stored spans are untouched."""
         with self._lock:
             span = {"id": len(self._spans), "messages": list(messages or [])}
-            tmp = self.path + ".tmp"
             mode = "a" if os.path.exists(self.path) else "w"
             # Issue #363: the write happens BEFORE the in-memory append —
             # a failed write used to leave the span in memory with the
             # file diverged, so later emitted links resolved to the wrong
             # span after restart.
             if mode == "w":
-                with open(tmp, "w", encoding="utf-8") as fh:
-                    fh.write(json.dumps(span, ensure_ascii=False) + "\n")
-                os.replace(tmp, self.path)
+                atomic_write_text(self.path, json.dumps(span, ensure_ascii=False) + "\n")
             else:
                 with open(self.path, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps(span, ensure_ascii=False) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
             self._spans.append(span)
             link = LINK_PREFIX + str(span["id"])
             logger.info(
