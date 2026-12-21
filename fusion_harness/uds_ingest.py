@@ -90,6 +90,19 @@ class UdsIngestServer:
 
     def start(self) -> None:
         if os.path.exists(self.socket_path):
+            probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            probe.settimeout(0.5)
+            try:
+                probe.connect(self.socket_path)
+                probe.close()
+                raise RuntimeError("harness socket already in use: %s" % self.socket_path)
+            except (ConnectionRefusedError, FileNotFoundError, OSError):
+                pass
+            finally:
+                try:
+                    probe.close()
+                except OSError:
+                    pass
             os.unlink(self.socket_path)
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._sock.bind(self.socket_path)
