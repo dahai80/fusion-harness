@@ -136,6 +136,15 @@ class TaskBudgetLedger:
         Concurrent branches draw from the same balance — a reservation is
         only granted when the hold still fits."""
         hold = int(uncached_estimate) + int(max_output)
+        # Issue #448: a duplicate ACTIVE request_id must never silently
+        # replace its existing hold — the replaced amount stayed orphaned in
+        # _reserved with no key able to release it. Reject before touching
+        # the balance.
+        if request_id and request_id in self._holds:
+            raise ContractError(
+                "duplicate active reservation request_id=%s task=%s"
+                % (request_id, self.work_item_id)
+            )
         if hold > self.available():
             raise BalanceExceeded(
                 "task %s balance exceeded: hold=%d available=%d"
@@ -169,6 +178,14 @@ class TaskBudgetLedger:
         if request_id in self._settled_keys:
             logger.debug("settlement replay ignored request_id=%s", request_id)
             return None
+        if request_id not in self._holds:
+            # Issue #448: settlement must correlate to an active reservation.
+            # Charging an unreserved ID bills compute against the task
+            # balance with no admission control ever having happened —
+            # surface a contract error instead.
+            raise ContractError(
+                "unreserved settlement request_id=%s task=%s" % (request_id, self.work_item_id)
+            )
         metrics = compute_usage_metrics(
             usage.get("prompt_total", 0),
             usage.get("prompt_cached", 0),

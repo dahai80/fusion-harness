@@ -57,6 +57,9 @@ def test_failed_attempt_billed_with_actual_compute():
 
 def test_replay_produces_identical_totals():
     led = TaskBudgetLedger("t1", "W1", balance_max_compute_tokens=10**6)
+    # Issue #448: settlement must correlate to an active reservation —
+    # replay idempotency applies AFTER the first real settlement.
+    led.reserve(100, 10, request_id="r1")
     led.settle("r1", {"prompt_total": 100, "prompt_cached": 0, "completion_total": 10})
     first = led.totals()
     for _ in range(3):
@@ -204,3 +207,69 @@ class TestIssue382:
             "counted ONCE per turn regardless of kind"
         )
         assert tracker.record_format_failure("W1", "turn-2", "protocol") is True
+
+
+class TestIssue448:
+    def test_duplicate_active_request_id_rejected_before_increment(self):
+        from fusion_harness.budget_settlement import ContractError
+
+        led = TaskBudgetLedger("t1", "W1", balance_max_compute_tokens=1000)
+        led.reserve(100, 100, request_id="request-a")
+        led.reserve(100, 100, request_id="request-b")
+        reserved_before = led.totals()["reserved_tokens"]
+        # The duplicate hold FITS the remaining balance — rejection must come
+        # from the identity check, not BalanceExceeded.
+        with pytest.raises(ContractError):
+            led.reserve(100, 100, request_id="request-a")
+        assert led.totals()["reserved_tokens"] == reserved_before
+        assert sorted(led.active_holds()) == ["request-a", "request-b"]
+
+    def test_no_orphaned_hold_after_duplicate_rejection(self):
+        from fusion_harness.budget_settlement import ContractError
+
+        led = TaskBudgetLedger("t1", "W1", balance_max_compute_tokens=1000)
+        led.reserve(0, 300, request_id="request-a")
+        led.reserve(0, 300, request_id="request-b")
+        with pytest.raises(ContractError):
+            led.reserve(0, 300, request_id="request-a")
+        led.settle("request-a", {"prompt_total": 300, "prompt_cached": 0, "completion_total": 0})
+        led.settle("request-b", {"prompt_total": 300, "prompt_cached": 0, "completion_total": 0})
+        assert led.totals()["reserved_tokens"] == 0
+        assert led.spent() == 600
+        assert led.available() == 400
+        assert led.active_holds() == []
+
+    def test_unreserved_settlement_rejected(self):
+        from fusion_harness.budget_settlement import ContractError
+
+        led = TaskBudgetLedger("t1", "W1", balance_max_compute_tokens=1000)
+        with pytest.raises(ContractError):
+            led.settle(
+                "never-reserved", {"prompt_total": 300, "prompt_cached": 0, "completion_total": 0}
+            )
+        assert led.spent() == 0
+        assert led.available() == 1000
+        assert led.settlements == []
+
+    def test_settlement_replay_after_reservation_still_idempotent(self):
+        led = TaskBudgetLedger("t1", "W1", balance_max_compute_tokens=10**6)
+        led.reserve(100, 10, request_id="r1")
+        first_record = led.settle(
+            "r1", {"prompt_total": 100, "prompt_cached": 0, "completion_total": 10}
+        )
+        assert first_record is not None
+        first = led.totals()
+        for _ in range(3):
+            led.settle("r1", {"prompt_total": 100, "prompt_cached": 0, "completion_total": 10})
+        assert led.totals() == first
+        assert led.spent() == 110
+
+    def test_cancel_then_settle_rejected(self):
+        from fusion_harness.budget_settlement import ContractError
+
+        led = TaskBudgetLedger("t1", "W1", balance_max_compute_tokens=1000)
+        led.reserve(100, 100, request_id="r1")
+        assert led.cancel_reservation("r1") is True
+        with pytest.raises(ContractError):
+            led.settle("r1", {"prompt_total": 50, "prompt_cached": 0, "completion_total": 0})
+        assert led.spent() == 0
