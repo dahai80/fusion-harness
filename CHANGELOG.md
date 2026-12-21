@@ -7,7 +7,7 @@ doc_type: changelog
 title: { zh: "变更日志", en: "Changelog" }
 audience: developer
 status: draft
-version: 0.70.3
+version: 0.71.0
 updated: 2026-12-19
 owner: "@dahai"
 source_of_truth:
@@ -15,6 +15,26 @@ source_of_truth:
 ---
 
 # Changelog
+
+## 0.71.0 (2026-12-21)
+
+### Added
+
+- Seeded deterministic simulation harness (#427, PR #430): `SimClock` + `SimScheduler` drive the agent kernel (funnels + permission engine) deterministically for reproducible simulation runs.
+
+### Fixed
+
+- Audit hardening batch (PR #439, one commit per issue):
+  - Outbox fencing (#421): `OutboxStore.settle` requires the claim's `lease_token` — an unfenced settle raises `ValueError` instead of matching `status=in_flight` and clobbering a new holder's claim after reconcile. `force=True` is reserved for unfenced admin recovery. `execute_effect_guarded` passes the claim's token and documents the honest at-least-once contract (receipt dedupe only for attempts whose `fn` returned normally).
+  - Lead sender (#422): `TeamRuntime.send`/`broadcast` accept the reserved `"lead"` alias as sender; recipients must still be real members.
+  - TokenLedger durability (#423): torn JSONL lines are skipped, counted, and quarantined as `.corrupt-<ts>` instead of aborting the load loop; `append()` rolls back and raises on OSError; `idempotency_key` uses versioned canonical JSON so colon-bearing components cannot collide.
+  - Permission floors (#424): `ScopedPermissionEngine.child()` merges inherited `_floor_denies` so a grandchild cannot widen a grandparent's pinned deny; `resolve()` restores the pending item and drops the appended rule on persist failure.
+  - Loop detector (#425): `window < max_repeats` is rejected at construction; chunks below `min_content_len` break the consecutive-repeat streak instead of passing through silently.
+  - Loopback URL (#426): `_loopback_only` parses the hostname via `urlsplit`, so `http://127.0.0.1:80@evil.example/` is no longer misclassified as loopback; malformed URLs stay conservative.
+  - Declared artifacts (#428): verification requires a write-class tool AND a path-boundary-aware arg match — reads, mentions, and prefix-sibling paths no longer satisfy the contract. `send()` rollback removes exactly the appended record, not the tail, under concurrent sends.
+  - Compactor retry (#429): the refusal-retry budget is per-call, not gated on the lifetime `failure_stats["retries"]` counter — later refusals keep their reworded retry for the process lifetime.
+  - Settlement + rewritten args (#431): `post_llm` uses `CacheTelemetry._extract` + `output_tokens`, so Anthropic-style usage no longer drops the settlement row via negative `metered_tokens`; `run_tool` records the executed (hook-rewritten) args, not the pre-rewrite original.
+  - Sidecar overrides (#432): `Harnessd._resolve` saves and restores a pre-existing `tool_overrides` entry instead of blindly popping it.
 
 ## 0.70.3 (2026-12-20)
 
