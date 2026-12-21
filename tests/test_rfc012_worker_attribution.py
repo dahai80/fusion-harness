@@ -135,3 +135,45 @@ def test_second_daemon_on_live_socket_refuses():
             os.unlink(sock_path)
         except FileNotFoundError:
             pass
+
+
+def test_probe_timeout_refuses_startup_and_preserves_socket():
+    import socket as _socket
+    from unittest.mock import patch
+    from fusion_harness.service import HarnessService
+    sock_path = "/tmp/rfc012-probe-timeout.sock"
+    try:
+        os.unlink(sock_path)
+    except FileNotFoundError:
+        pass
+    daemon = HarnessService(socket_path=sock_path)
+    daemon.start()
+    try:
+        slow = HarnessService(socket_path=sock_path)
+        real_socket = _socket.socket
+        real_connect = _socket.socket.connect
+
+        def slow_connect(self, address):
+            if address == sock_path:
+                raise _socket.timeout("probe timed out")
+            return real_connect(self, address)
+
+        with patch.object(_socket.socket, "connect", slow_connect):
+            try:
+                slow.start()
+                assert False, "probe timeout must refuse startup"
+            except RuntimeError as e:
+                assert "unresponsive" in str(e) or "already in use" in str(e)
+        c = real_socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        c.settimeout(2)
+        c.connect(sock_path)
+        c.sendall(b'{"jsonrpc":"2.0","id":1,"method":"hello"}\n')
+        data = c.recv(4096)
+        assert b"fusion-harness" in data
+        c.close()
+    finally:
+        daemon.stop()
+        try:
+            os.unlink(sock_path)
+        except FileNotFoundError:
+            pass
