@@ -184,6 +184,7 @@ class HarnessService:
                             "gates.query",
                             "tool_admit",
                             "approval.resolve",
+                            "post_llm",
                         ],
                     },
                 )
@@ -195,6 +196,8 @@ class HarnessService:
                 return self._result(msg_id, self.tool_admit(params))
             if method == "approval.resolve":
                 return self._result(msg_id, self.approval_resolve(params))
+            if method == "post_llm":
+                return self._result(msg_id, self._post_llm(params))
             return self._error(msg_id, ERR_METHOD_NOT_FOUND, "unknown method %r" % method)
         except (ToolAdmitError, ValueError) as exc:
             return self._error(msg_id, ERR_INVALID_PARAMS, str(exc))
@@ -306,6 +309,16 @@ class HarnessService:
             "version": req.version,
             "decided_by": req.decided_by,
         }
+
+    def _post_llm(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """post_llm: gateway forwards a completed LLM call for ledger recording.
+        Idempotent by request_id (INSERT OR IGNORE)."""
+        event_id = str(params.get("request_id", "") or params.get("event_id", "") or "")
+        if not event_id:
+            raise ValueError("missing request_id/event_id")
+        inserted = self.ledger.record_post_llm(params)
+        logger.info("post_llm event=%s deduped=%s", event_id, not inserted)
+        return {"ok": True, "event_id": event_id, "deduped": not inserted}
 
 
 def start_unix_server(
