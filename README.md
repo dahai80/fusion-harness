@@ -96,6 +96,28 @@ Every call skipped this way logs `permission enforcement DISABLED via ...` — n
 deployment is silently unarmed. See [docs/contract.md](docs/contract.md) §5 for
 the full environment variable table.
 
+## Release highlights (0.72.0)
+
+- **Shared UDS daemon** (`python -m fusion_harness.daemon`) — one socket serves
+  the Gateway write half (`hello`/`pre_llm`/`post_llm`) and the Console read
+  half (`usage.query`/`gates.query`/`tool_admit`/`approval.resolve`) through one
+  JSON-RPC 2.0 dispatcher over one durable SQLite ledger. Exclusive socket
+  ownership: a live socket is refused, only a provably dead one is unlinked.
+- **Guarded tool_output_tokens** (`trace_metrics`) — token accounting reads the
+  guarded copy (what the model actually saw), dedupes `(attempt_id, request_id)`
+  replay, and publishes `tool_bloat_ratio` with an unknown-safe denominator
+  (zero/missing = `None`, never a pass). Proven by the RFC-012 fixture
+  `fixtures/rfc012/guarded-trace-multi-turn.json`.
+- **Durability hardening** — atomic write + fsync (file and containing
+  directory) for human gates, team inboxes, and artifact scans; netstring
+  fingerprinting and corrupt-line quarantine for the falsified ledger; MAC
+  snapshots deep-copied into approval requests with content hashes.
+- **Robustness fixes across the audit batch** — string-aware trailing-comma
+  stripping in JSON repair, out-of-range pinpointer fallback, zero
+  silence-cost guard in D* horizon, timeout stdout/stderr tails in probes,
+  fail-closed citation metadata validation, UTF-8 tiny-cap stall reporting,
+  macOS/Linux RSS unit normalization in chaos checks.
+
 ## Install
 
 From PyPI:
