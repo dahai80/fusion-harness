@@ -84,6 +84,10 @@ class UsageLedger:
         payload = event.to_payload() if hasattr(event, "to_payload") else dict(event)
         trace = payload.get("trace_context", {}) or {}
         request_id = str(payload.get("request_id", "") or payload.get("event_id", ""))
+        agent_name = str(trace.get("agent_name", "") or "")
+        source = ("agent:" + agent_name) if agent_name else str(payload.get("provider", "") or "")
+        if not tenant_id:
+            tenant_id = str(payload.get("tenant_id", "") or "")
         with self._lock:
             if request_id and request_id in self._seen:
                 logger.info("duplicate request_id %s skipped", request_id)
@@ -106,7 +110,7 @@ class UsageLedger:
                 tokens_in=tokens_in,
                 tokens_out=completion,
                 cost_usd=cost_usd,
-                source=payload.get("provider", ""),
+                source=source,
                 trace_id=trace.get("dispatch_id", "") or request_id,
                 session_id=trace.get("work_item_id", ""),
                 tenant_id=tenant_id,
