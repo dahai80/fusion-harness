@@ -190,3 +190,118 @@ def test_probe_timeout_refuses_startup_and_preserves_socket():
             os.unlink(sock_path)
         except FileNotFoundError:
             pass
+
+
+def _rpc(sock_path, payload, timeout=5.0):
+    import socket as _socket
+    c = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+    c.settimeout(timeout)
+    c.connect(sock_path)
+    c.sendall(json.dumps(payload).encode() + b"\n")
+    buf = b""
+    while b"\n" not in buf:
+        chunk = c.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    c.close()
+    return json.loads(buf.split(b"\n", 1)[0])
+
+
+def _wait_socket(sock_path, timeout=10.0):
+    import socket as _socket
+    import time
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            probe = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+            probe.settimeout(0.5)
+            probe.connect(sock_path)
+            probe.close()
+            return
+        except OSError:
+            time.sleep(0.1)
+    raise AssertionError("daemon socket never became ready: %s" % sock_path)
+
+
+def test_daemon_module_lifecycle_and_persistence():
+    import signal
+    import subprocess
+    import sys
+    import time
+    sock_path = "/tmp/rfc012-daemon-lifecycle.sock"
+    db_path = "/tmp/rfc012-daemon-lifecycle.db"
+    for p in (sock_path, db_path):
+        try:
+            os.unlink(p)
+        except FileNotFoundError:
+            pass
+    env = dict(os.environ)
+    cmd = [sys.executable, "-m", "fusion_harness.service",
+           "--socket", sock_path, "--db", db_path]
+    proc = subprocess.Popen(cmd, env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        _wait_socket(sock_path)
+        resp = _rpc(sock_path, {
+            "jsonrpc": "2.0", "id": 1, "method": "post_llm",
+            "params": {
+                "request_id": "life-1", "provider": "fusion-mlx",
+                "model": "glm-5", "metered_tokens": 7,
+                "trace_context": {"work_item_id": "WI-LIFE", "agent_name": "worker-life"},
+            },
+        })
+        assert resp.get("ok") is True, resp
+        assert resp.get("event_id") == "life-1"
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(timeout=10)
+    assert not os.path.exists(sock_path), "daemon must unlink its socket on exit"
+    # restart on the same db: usage survives
+    proc2 = subprocess.Popen(cmd, env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        _wait_socket(sock_path)
+        resp = _rpc(sock_path, {
+            "jsonrpc": "2.0", "id": 2, "method": "usage.query",
+            "params": {"session_id": "WI-LIFE"},
+        })
+        rows = resp["result"]["rows"]
+        assert len(rows) == 1, rows
+        assert rows[0]["source"] == "agent:worker-life"
+        # pre_llm without wired policy answers a pass verdict
+        resp = _rpc(sock_path, {
+            "jsonrpc": "2.0", "id": 3, "method": "pre_llm",
+            "params": {"request_id": "life-2", "budget_tokens": 100},
+        })
+        assert resp.get("ok") is True, resp
+        assert resp.get("verdict") == "pass"
+        # pre_llm with a wired policy answers the policy verdict
+    finally:
+        proc2.send_signal(signal.SIGTERM)
+        proc2.wait(timeout=10)
+
+
+def test_service_pre_llm_dispatch():
+    from fusion_harness.service import HarnessService
+
+    class StubPolicy:
+        def pre_llm_verdict(self, budget, raw, miss):
+            return "deny"
+
+    with_policy = HarnessService(socket_path="/tmp/unused-rfc012-pre.sock",
+                                 policy=StubPolicy())
+    resp = with_policy.dispatch_line(json.dumps({
+        "jsonrpc": "2.0", "id": 5, "method": "pre_llm",
+        "params": {"request_id": "p1", "budget_tokens": 10,
+                   "raw_tokens": 5, "cache_miss_ratio": 0.1},
+    }).encode())
+    assert resp.get("ok") is True
+    assert resp.get("verdict") == "deny"
+
+    without = HarnessService(socket_path="/tmp/unused-rfc012-pre2.sock")
+    resp = without.dispatch_line(json.dumps({
+        "jsonrpc": "2.0", "id": 6, "method": "pre_llm", "params": {},
+    }).encode())
+    assert resp.get("ok") is True
+    assert resp.get("verdict") == "pass"

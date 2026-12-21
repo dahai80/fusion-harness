@@ -23,7 +23,10 @@ import json
 import logging
 import os
 import socket
+import sys
 import threading
+import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fusion_harness.tool_admit import (
@@ -33,7 +36,7 @@ from fusion_harness.tool_admit import (
     ToolAdmitError,
     ToolAdmitFence,
 )
-from fusion_harness.usage_query import UsageLedger
+from fusion_harness.usage_query import DEFAULT_LEDGER_PATH, UsageLedger
 
 logger = logging.getLogger(__name__)
 
@@ -66,9 +69,11 @@ class HarnessService:
         ledger: Optional[UsageLedger] = None,
         fence: Optional[ToolAdmitFence] = None,
         gates_provider: Any = None,
+        policy: Any = None,
     ) -> None:
         self.socket_path = socket_path or default_socket_path()
         self.ledger = ledger if ledger is not None else UsageLedger()
+        self.policy = policy
         self.fence = fence if fence is not None else ToolAdmitFence()
         # gates_provider: optional callable() -> list of gate status dicts.
         # Console's gates.query renders these; harness-side gates (human /
@@ -209,6 +214,7 @@ class HarnessService:
                             "tool_admit",
                             "approval.resolve",
                             "post_llm",
+                            "pre_llm",
                         ],
                     },
                 )
@@ -222,6 +228,8 @@ class HarnessService:
                 return self._result(msg_id, self.approval_resolve(params))
             if method == "post_llm":
                 return self._result(msg_id, self._post_llm(params))
+            if method == "pre_llm":
+                return self._result(msg_id, self._pre_llm(params))
             return self._error(msg_id, ERR_METHOD_NOT_FOUND, "unknown method %r" % method)
         except (ToolAdmitError, ValueError) as exc:
             return self._error(msg_id, ERR_INVALID_PARAMS, str(exc))
@@ -344,22 +352,88 @@ class HarnessService:
         logger.info("post_llm event=%s deduped=%s", event_id, not inserted)
         return {"ok": True, "event_id": event_id, "deduped": not inserted}
 
+    def _pre_llm(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """pre_llm: gateway budget intercept. Same verdict shape as the
+        legacy ingest socket ({id, ok, verdict}); no policy wired answers
+        pass so a plain daemon never blocks traffic."""
+        if self.policy is None:
+            return {"ok": True, "verdict": "pass", "note": "no policy wired"}
+        budget = int(params.get("budget_tokens", 0))
+        raw = int(params.get("raw_tokens", 0))
+        miss = float(params.get("cache_miss_ratio", 0.0))
+        verdict = self.policy.pre_llm_verdict(budget, raw, miss)
+        logger.info("pre_llm verdict=%s budget=%s raw=%s", verdict, budget, raw)
+        return {"ok": True, "verdict": verdict}
+
 
 def start_unix_server(
     socket_path: str = "",
     ledger: Optional[UsageLedger] = None,
     fence: Optional[ToolAdmitFence] = None,
     gates_provider: Any = None,
+    policy: Any = None,
 ) -> HarnessService:
     """Start the shared harness UDS service and return the running server.
 
     Socket path resolution: explicit arg > FUSION_HARNESS_SOCKET >
     $FUSION_HOME/run/harness.sock."""
     server = HarnessService(
-        socket_path=socket_path, ledger=ledger, fence=fence, gates_provider=gates_provider
+        socket_path=socket_path, ledger=ledger, fence=fence, gates_provider=gates_provider,
+        policy=policy,
     )
     server.start()
     return server
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Shared-daemon entry point: python -m fusion_harness.service.
+
+    Runs a persistent ledger-backed HarnessService until SIGTERM/SIGINT.
+    """
+    import argparse
+    import signal
+
+    parser = argparse.ArgumentParser(description="fusion-harness shared UDS daemon")
+    parser.add_argument(
+        "--socket", default=default_socket_path(),
+        help="UDS socket path (default: FUSION_HARNESS_SOCKET or $FUSION_HOME/run/harness.sock)",
+    )
+    parser.add_argument(
+        "--db", default=DEFAULT_LEDGER_PATH,
+        help="usage ledger sqlite path (default: %s)" % DEFAULT_LEDGER_PATH,
+    )
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    ledger = UsageLedger(str(Path(args.db).expanduser()))
+    server = start_unix_server(socket_path=args.socket, ledger=ledger)
+    logger.info("harness daemon ready socket=%s db=%s", args.socket, args.db)
+
+    stop = {"requested": False}
+
+    def _shutdown(signum, frame):
+        logger.info("harness daemon shutting down signal=%s", signum)
+        stop["requested"] = True
+
+    signal.signal(signal.SIGTERM, _shutdown)
+    signal.signal(signal.SIGINT, _shutdown)
+    try:
+        while not stop["requested"]:
+            time.sleep(0.5)
+    finally:
+        server.stop()
+        try:
+            ledger.close()
+        except Exception:  # noqa: BLE001 — best-effort close at exit
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
 
 
 __all__ = [
