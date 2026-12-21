@@ -1,0 +1,46 @@
+{
+  "contract": "GuardedTraceMetrics.export",
+  "schema_version": "1.1",
+  "description": "Real multi-turn guarded trace (issue #435): three unique turns, one duplicate delivery of turn-2's request. tool_output_tokens counts the guarded copy (kept_tokens) entering context; prompt_total rides the same record; fusion-eval computes bloat as 220/500 = 0.44 against the 40% threshold.",
+  "trace_id": "trace-rfc012-multi-turn",
+  "prompt_total": 500,
+  "turns": [
+    {
+      "attempt_id": "att-1",
+      "request_id": "req-1",
+      "tool_name": "kb_search",
+      "original_tokens": 400,
+      "kept_tokens": 120
+    },
+    {
+      "attempt_id": "att-1",
+      "request_id": "req-2",
+      "tool_name": "read_file",
+      "original_tokens": 90,
+      "kept_tokens": 50,
+      "duplicate_of_delivery": false
+    },
+    {
+      "attempt_id": "att-1",
+      "request_id": "req-2",
+      "tool_name": "read_file",
+      "original_tokens": 90,
+      "kept_tokens": 50,
+      "duplicate_of_delivery": true
+    },
+    {
+      "attempt_id": "att-2",
+      "request_id": "req-3",
+      "tool_name": "grep",
+      "original_tokens": 60,
+      "kept_tokens": 50
+    }
+  ],
+  "expect": {
+    "tool_output_tokens": 220,
+    "tool_original_tokens": 550,
+    "tool_calls": 3,
+    "prompt_total": 500,
+    "tool_bloat_ratio": 0.44
+  }
+}

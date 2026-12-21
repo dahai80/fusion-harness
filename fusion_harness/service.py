@@ -209,6 +209,8 @@ class HarnessService:
                 return self._result(msg_id, self.tool_admit(params))
             if method == "approval.resolve":
                 return self._result(msg_id, self.approval_resolve(params))
+            if method == "pre_llm":
+                return self._result(msg_id, self._pre_llm(params))
             if method == "post_llm":
                 return self._result(msg_id, self._post_llm(params))
             return self._error(msg_id, ERR_METHOD_NOT_FOUND, "unknown method %r" % method)
@@ -322,6 +324,16 @@ class HarnessService:
             "version": req.version,
             "decided_by": req.decided_by,
         }
+
+    def _pre_llm(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """pre_llm: gateway budget probe before an LLM call. With no budget
+        policy wired the shared daemon answers pass — admission stays with
+        the gateway (issue #416)."""
+        budget = int(params.get("budget_tokens", 0) or 0)
+        raw = int(params.get("raw_tokens", 0) or 0)
+        verdict = "deny" if budget > 0 and raw > budget else "pass"
+        logger.info("pre_llm budget=%d raw=%d verdict=%s", budget, raw, verdict)
+        return {"ok": True, "verdict": verdict}
 
     def _post_llm(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """post_llm: gateway forwards a completed LLM call for ledger recording.

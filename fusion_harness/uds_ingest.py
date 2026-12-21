@@ -183,7 +183,13 @@ class UdsIngestServer:
                 "ok": True,
                 "protocol": PROTOCOL_NAME,
                 "version": PROTOCOL_VERSION,
-                "capabilities": ["post_llm", "pre_llm", "telemetry.subscribe", "batch_write", "usage.query"],
+                "capabilities": [
+                    "post_llm",
+                    "pre_llm",
+                    "telemetry.subscribe",
+                    "batch_write",
+                    "usage.query",
+                ],
             }
         if method == "post_llm":
             result = self.ingest_post_llm(params)
@@ -200,7 +206,11 @@ class UdsIngestServer:
         """usage.query on the ingest socket — JSON-RPC envelope matching
         the console client decoder (unlike the legacy {ok:...} shape)."""
         if self.ledger is None:
-            return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": "internal_error", "message": "usage.query requires a ledger"}}
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": "internal_error", "message": "usage.query requires a ledger"},
+            }
         try:
             out = self.ledger.query(
                 session_id=str(params.get("session_id", "")),
@@ -213,10 +223,16 @@ class UdsIngestServer:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("ingest usage.query failed: %s", exc)
-            return {"jsonrpc": "2.0", "id": msg_id, "error": {"code": "invalid_params", "message": str(exc)}}
+            return {
+                "jsonrpc": "2.0",
+                "id": msg_id,
+                "error": {"code": "invalid_params", "message": str(exc)},
+            }
         rows = []
         for row in out["rows"]:
-            rows.append({**row, "ts": row.get("timestamp", 0.0), "session_id": row.get("session_id", "")})
+            rows.append(
+                {**row, "ts": row.get("timestamp", 0.0), "session_id": row.get("session_id", "")}
+            )
         logger.info("ingest usage.query rows=%d", len(rows))
         return {"jsonrpc": "2.0", "id": msg_id, "result": {"rows": rows, "total": out["total"]}}
 
