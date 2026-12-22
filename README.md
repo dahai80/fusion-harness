@@ -158,6 +158,39 @@ The demo's single tool (read a file under `examples/demo_data/`) is
 permission-checked through the harness permission engine, deny-first;
 the routing decision per task is printed to stdout.
 
+### Shared UDS daemon (always-on service)
+
+The daemon is a single long-running process every consumer connects to —
+the Console usage dashboard reads `source: offline` without it. Run it as a
+service:
+
+```bash
+./start.sh start     # start (idempotent: no-op when already serving)
+./start.sh status    # pid + socket path, exit 1 when stopped
+./start.sh stop      # SIGTERM, clean socket unlink
+./start.sh restart
+./start.sh health    # JSON-RPC hello probe: prints protocol + capabilities JSON
+./start.sh log [n]   # tail the daemon log
+```
+
+Supervision: `start.sh status` and `start.sh health` liveness is the daemon's
+JSON-RPC `hello` method over the socket (capabilities + protocol version),
+not a bare connect — a socket that accepts but cannot dispatch is reported
+stopped. Supervisor (`fusion-sv`) health polling uses `./start.sh health`;
+a SIGKILLed daemon is recovered by `./start.sh restart` (stale-socket
+single-owner rules) with the durable ledger intact.
+
+Defaults: socket `$FUSION_HOME/run/harness.sock` (override
+`FUSION_HARNESS_SOCKET`), durable ledger `~/.fusion-harness/usage.db`
+(override `FUSION_HARNESS_LEDGER`), log `~/.fusion-harness/log/harness.log`.
+The wrapper uses the monorepo venv interpreter by default; set
+`FUSION_HARNESS_PYTHON` to override.
+
+Supported methods: `hello`, `post_llm`, `pre_llm`, `usage.query`,
+`gates.query`, `tool_admit`, `approval.resolve`. A second daemon start on a
+live socket is refused (single-owner rule); only stale sockets are unlinked.
+Runs until SIGTERM/SIGINT and unlinks its socket on exit.
+
 ## Test
 
 ```bash

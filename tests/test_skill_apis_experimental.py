@@ -12,8 +12,7 @@ def test_skill_retriever_construction_warns_experimental(caplog):
         SkillRetriever(library=library)
 
     assert any(
-        "experimental" in r.message and "SkillRetriever" in r.message
-        for r in caplog.records
+        "experimental" in r.message and "SkillRetriever" in r.message for r in caplog.records
     ), [r.message for r in caplog.records]
 
 
@@ -22,8 +21,7 @@ def test_coverage_ledger_construction_warns_experimental(caplog):
         CoverageLedger()
 
     assert any(
-        "experimental" in r.message and "CoverageLedger" in r.message
-        for r in caplog.records
+        "experimental" in r.message and "CoverageLedger" in r.message for r in caplog.records
     ), [r.message for r in caplog.records]
 
 
