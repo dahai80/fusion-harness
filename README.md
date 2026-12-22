@@ -169,8 +169,16 @@ service:
 ./start.sh status    # pid + socket path, exit 1 when stopped
 ./start.sh stop      # SIGTERM, clean socket unlink
 ./start.sh restart
+./start.sh health    # JSON-RPC hello probe: prints protocol + capabilities JSON
 ./start.sh log [n]   # tail the daemon log
 ```
+
+Supervision: `start.sh status` and `start.sh health` liveness is the daemon's
+JSON-RPC `hello` method over the socket (capabilities + protocol version),
+not a bare connect — a socket that accepts but cannot dispatch is reported
+stopped. Supervisor (`fusion-sv`) health polling uses `./start.sh health`;
+a SIGKILLed daemon is recovered by `./start.sh restart` (stale-socket
+single-owner rules) with the durable ledger intact.
 
 Defaults: socket `$FUSION_HOME/run/harness.sock` (override
 `FUSION_HARNESS_SOCKET`), durable ledger `~/.fusion-harness/usage.db`

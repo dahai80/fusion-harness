@@ -12,11 +12,7 @@ from fusion_harness.hooks import HookEngine
 
 def _write_hooks_file(path: Path, event: str = "PRE_TOOL_USE") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "hooks": [
-            {"event": event, "matcher": "*", "type": "command", "command": "true"}
-        ]
-    }
+    payload = {"hooks": [{"event": event, "matcher": "*", "type": "command", "command": "true"}]}
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 

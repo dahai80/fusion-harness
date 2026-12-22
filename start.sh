@@ -13,16 +13,33 @@ PYTHON="${FUSION_HARNESS_PYTHON:-/Users/dahai/fusion/.venv/bin/python}"
 mkdir -p "$DATA_DIR" "$LOG_DIR" "$(dirname "$SOCKET")"
 
 socket_answering() {
+    # Issue #459: liveness is the daemon's JSON-RPC hello (capabilities +
+    # protocol version), NOT TCP-style connect — a socket that accepts but
+    # cannot dispatch is not healthy.
     "$PYTHON" - "$SOCKET" <<'PY'
-import socket, sys
+import json, socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-s.settimeout(1)
+s.settimeout(2)
 try:
     s.connect(sys.argv[1])
+    s.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {}}) + "\n").encode())
+    data = b""
+    while b"\n" not in data:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        data += chunk
 except OSError:
     sys.exit(1)
 finally:
     s.close()
+try:
+    resp = json.loads(data.split(b"\n")[0].decode())
+except (ValueError, IndexError):
+    sys.exit(1)
+if not resp.get("ok") or not resp.get("capabilities"):
+    sys.exit(1)
+print(json.dumps({"protocol": resp.get("protocol"), "version": resp.get("version"), "capabilities": resp["capabilities"]}))
 sys.exit(0)
 PY
 }
@@ -89,6 +106,7 @@ case "${1:-status}" in
     stop) stop ;;
     status) status ;;
     restart) stop; start ;;
+    health) socket_answering ;;
     log) tail -n "${2:-50}" -f "$LOGFILE" ;;
-    *) echo "usage: $0 {start|stop|status|restart|log [n]}"; exit 1 ;;
+    *) echo "usage: $0 {start|stop|status|restart|health|log [n]}"; exit 1 ;;
 esac
