@@ -63,6 +63,52 @@ def run_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str, Any]:
     return result
 
 
+_STUB_PREFIX = "[tool result cleared:"
+
+
+def run_precision_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str, Any]:
+    """Precision arm (CE-1, context-engineering survey 2026-12-23): the recall
+    evals certify that needed content SURVIVES compaction; this certifies the
+    compacted output is not bloated with derivable junk. Deterministic junk
+    class 1: duplicate substantive lines — the same non-stub line (>20 chars,
+    after whitespace strip) retained more than once across the compacted
+    context. Cleared tool-result stubs are intentional placeholders and are
+    excluded from both numerator and denominator. Zero model calls (Rule 5).
+
+    trajectory: {"name": str, "messages": [...]} — compacted at the "warning"
+    level (the tier the recall baseline uses).
+    Returns {"name", "precision", "retained", "junk", "duplicates"}.
+    """
+    messages = trajectory.get("messages") or []
+    compacted = compactor.compact(list(messages), level="warning")
+    text = compacted_text(compacted)
+    lines = [ln.strip() for ln in text.splitlines()]
+    counts: Dict[str, int] = {}
+    for ln in lines:
+        if not ln or ln.startswith(_STUB_PREFIX) or len(ln) <= 20:
+            continue
+        counts[ln] = counts.get(ln, 0) + 1
+    duplicates = sorted(ln for ln, n in counts.items() if n > 1)
+    junk = sum(n - 1 for n in counts.values() if n > 1)
+    retained = sum(counts.values())
+    precision = (retained - junk) / retained if retained else 1.0
+    result = {
+        "name": str(trajectory.get("name") or "unnamed"),
+        "precision": round(precision, 4),
+        "retained": retained,
+        "junk": junk,
+        "duplicates": duplicates,
+    }
+    logger.info(
+        "precision eval finished name=%s precision=%.4f retained=%d junk=%d",
+        result["name"],
+        precision,
+        retained,
+        junk,
+    )
+    return result
+
+
 def load_baseline(path: str) -> Dict[str, Any]:
     return json.loads(Path(path).read_text())
 
