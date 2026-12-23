@@ -100,7 +100,12 @@ class HarnessService:
                     probe.close()
                 except OSError:
                     pass
-            os.unlink(self.socket_path)
+            try:
+                os.unlink(self.socket_path)
+            except FileNotFoundError:
+                # Issue #462: the socket vanished between the exists() check
+                # and the takeover — bind() below recreates it; never crash.
+                pass
         self._sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._sock.bind(self.socket_path)
         self._sock.listen(SOCKET_BACKLOG)
