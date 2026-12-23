@@ -139,14 +139,18 @@ class SkillRetriever:
         by_tools.sort(key=lambda s: s.get("success_count", 0), reverse=True)
         seen: set = set()
         picked: List[Dict[str, Any]] = []
+        # Issue #464: max_skills <= 0 must mean "inject no skills" — the
+        # cap is checked before appending, never after.
+        if self._max_skills <= 0:
+            return []
         for skill in by_id + by_tools:
             key = skill.get("skill_id", "")
             if key in seen:
                 continue
             seen.add(key)
-            picked.append(skill)
             if len(picked) >= self._max_skills:
                 break
+            picked.append(skill)
         if picked:
             logger.info(
                 "skills retrieved task_id=%s count=%d (id-matched=%d)",

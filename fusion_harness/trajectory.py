@@ -205,7 +205,11 @@ def _adapt_studio(data: Dict[str, Any]) -> Optional[List[TrajectoryRecord]]:
                     or "run"
                 ),
                 member=str(data.get("agent_id") or ""),
-                ts=int(entry.get("timestamp") or 0),
+                # Issue #466: route the studio timestamp through the #371
+                # coercion — a non-numeric value raised a bare ValueError
+                # outside TrajectorySchemaError handling and aborted the
+                # whole mixed-pool read even with skip_corrupt=True.
+                ts=_legacy_ts(entry.get("timestamp")),
                 event=_map_legacy_event(raw_event, payload),
                 payload=payload,
                 status=status,
