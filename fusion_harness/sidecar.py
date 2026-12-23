@@ -401,6 +401,12 @@ class Harnessd:
             budget=budget,
             permission_mode=str(p.get("mode", "default")),
             allow_tools=list(p.get("allow_tools") or []),
+            # Issue #463: keep the LifecycleBus instance across resets —
+            # serve() wired the wire-level event channel to the INITIAL bus,
+            # so replacing the bus orphaned that subscription and the
+            # notification stream went permanently silent while the
+            # protocol still advertised the events feature.
+            bus=self._state.bus,
         )
         logger.info(
             "sidecar state reset limit=%s mode=%s allow=%s",
