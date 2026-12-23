@@ -108,11 +108,15 @@ def label_instruction(
     surfaced, follow when surfaced + action evidence, not-follow when
     surfaced without action evidence."""
     inst = _validate_instruction(instruction)
-    run_text = _run_text(records, extra_context)
+    # Issue #465: records is Iterable — materialize once so one-shot
+    # iterators (generators, streaming readers) survive both the
+    # text-corpus scan and the action-evidence scan.
+    record_list = list(records)
+    run_text = _run_text(record_list, extra_context)
     text = _norm_text(inst["text"])
     if not text or text not in run_text:
         return "not-covered"
-    return "follow" if _action_evidence(inst, list(records)) else "not-follow"
+    return "follow" if _action_evidence(inst, record_list) else "not-follow"
 
 
 def analyze_run(

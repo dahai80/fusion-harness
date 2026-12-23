@@ -231,8 +231,14 @@ def compaction_placement_report(
         and before[len(before) - 1 - s] == after[len(after) - 1 - s]
     ):
         s += 1
-    original_tail_keys = {str(m) for m in before[k:]}
-    mid_rewrite = any(str(m) in original_tail_keys for m in after[k:])
+    # Issue #471: str(m) is dict-insertion-order sensitive — a verbatim
+    # original spliced back with rebuilt key order evaded the check and
+    # produced a false cache_ok verdict. Canonical content identity,
+    # same discipline as #357/#397 rendering fixes.
+    original_tail_keys = {json.dumps(m, sort_keys=True, default=str) for m in before[k:]}
+    mid_rewrite = any(
+        json.dumps(m, sort_keys=True, default=str) in original_tail_keys for m in after[k:]
+    )
     suffix_local = not mid_rewrite
     before_tokens = estimate_context_tokens(before, chars_per_token)
     after_tokens = estimate_context_tokens(after, chars_per_token)
