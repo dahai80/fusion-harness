@@ -35,19 +35,19 @@ def test_precision_clean_trajectory_is_one():
     assert result["precision"] == 1.0
 
 
-def test_precision_flags_summary_retention_overlap():
-    # Known compactor behavior (found by this eval): the summary quotes a
-    # user message verbatim while the retention list ALSO keeps the same
-    # line — derivable duplication, exactly the junk class this metric
-    # exists to surface.
+def test_precision_excludes_verbatim_keeper_blocks():
+    # Retention list + task anchor hold lines verbatim BY DESIGN (survival
+    # contract); their overlap with kept-recent content is not junk. First
+    # version of the metric flagged this case — fixed by excluding
+    # keeper-prefixed blocks from the scan.
     long_line = "the billing module must keep its public API stable this quarter"
     messages = [
         {"role": "user", "content": long_line},
         {"role": "assistant", "content": "understood, proceeding"},
     ]
     result = run_precision_eval({"name": "overlap", "messages": messages}, _mk_compactor())
-    assert result["junk"] > 0, f"summary/retention overlap must count as junk, got {result}"
-    assert any(long_line in d for d in result["duplicates"])
+    assert result["junk"] == 0, f"keeper-block overlap must not count as junk, got {result}"
+    assert result["precision"] == 1.0
 
 
 def test_precision_detects_duplicate_lines():

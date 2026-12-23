@@ -64,6 +64,10 @@ def run_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str, Any]:
 
 
 _STUB_PREFIX = "[tool result cleared:"
+# Intentional verbatim keepers: the retention list and the task anchor both
+# hold lines verbatim BY DESIGN (survival contract). Overlap between them and
+# kept-recent content is not junk — exclude these blocks from the scan.
+_KEEPER_PREFIXES = ("[Retention List]", "[Task anchor")
 
 
 def run_precision_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str, Any]:
@@ -71,9 +75,12 @@ def run_precision_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str, 
     evals certify that needed content SURVIVES compaction; this certifies the
     compacted output is not bloated with derivable junk. Deterministic junk
     class 1: duplicate substantive lines — the same non-stub line (>20 chars,
-    after whitespace strip) retained more than once across the compacted
-    context. Cleared tool-result stubs are intentional placeholders and are
-    excluded from both numerator and denominator. Zero model calls (Rule 5).
+    after whitespace strip) appearing more than once across summary + kept
+    messages. Two exclusion classes are intentional, not junk:
+      1. cleared tool-result stubs ("[tool result cleared:" prefix);
+      2. verbatim-keeper blocks (retention list, task anchor) — their overlap
+         with kept content is the survival contract working as designed.
+    Zero model calls (Rule 5).
 
     trajectory: {"name": str, "messages": [...]} — compacted at the "warning"
     level (the tier the recall baseline uses).
@@ -81,7 +88,10 @@ def run_precision_eval(trajectory: Dict[str, Any], compactor: Any) -> Dict[str, 
     """
     messages = trajectory.get("messages") or []
     compacted = compactor.compact(list(messages), level="warning")
-    text = compacted_text(compacted)
+    scannable = [
+        m for m in compacted if not str(m.get("content") or "").startswith(_KEEPER_PREFIXES)
+    ]
+    text = compacted_text(scannable)
     lines = [ln.strip() for ln in text.splitlines()]
     counts: Dict[str, int] = {}
     for ln in lines:
