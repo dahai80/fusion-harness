@@ -107,6 +107,19 @@ from fusion_harness.provider_adapter import (
     normalize_tool_kind,
 )
 from fusion_harness.destructive_gate import ApprovalGate
+from fusion_harness.cas_gate import (
+    GATE_APPROVED,
+    GATE_PENDING,
+    GATE_REJECTED,
+    GATE_TYPE_HUMAN_APPROVAL,
+    GateAuthority,
+    GateAuthorityError,
+    GateRecord,
+    STOP_REASON_BUDGET,
+    STOP_REASON_CANCEL,
+    STOP_REASON_NATURAL,
+    emit_stop_evidence,
+)
 from fusion_harness.untrusted import INJECTION_PATTERNS, scan_untrusted
 from fusion_harness.compactor import (
     CompactionConfig,
@@ -533,6 +546,17 @@ __all__ = [
     "ScanReport",
     "CheckpointState",
     "ApprovalGate",
+    "GateAuthority",
+    "GateAuthorityError",
+    "GateRecord",
+    "GATE_APPROVED",
+    "GATE_PENDING",
+    "GATE_REJECTED",
+    "GATE_TYPE_HUMAN_APPROVAL",
+    "STOP_REASON_BUDGET",
+    "STOP_REASON_CANCEL",
+    "STOP_REASON_NATURAL",
+    "emit_stop_evidence",
     "INJECTION_PATTERNS",
     "scan_untrusted",
     "CheckpointStore",
