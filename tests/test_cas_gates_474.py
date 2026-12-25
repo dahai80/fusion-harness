@@ -144,7 +144,7 @@ class TestStopEvidence:
             reason=STOP_REASON_CANCEL,
             requested_at=1700000000.0,
             receipt="rcpt-1",
-            terminal=True,
+            terminal="exited_error",
             final_cost=0.42,
             session_id="s1",
         )
@@ -152,7 +152,7 @@ class TestStopEvidence:
         assert ev.event == "stop_evidence"
         assert ev.payload["request"] == {"reason": STOP_REASON_CANCEL, "requested_at": 1700000000.0}
         assert ev.payload["receipt"] == "rcpt-1"
-        assert ev.payload["terminal"] is True
+        assert ev.payload["terminal"] == "exited_error"
         assert ev.payload["final_cost"] == 0.42
 
     def test_budget_kill_emits_budget_cap(self):
@@ -162,10 +162,36 @@ class TestStopEvidence:
             reason=STOP_REASON_BUDGET,
             requested_at=1700000001.0,
             receipt="rcpt-2",
-            terminal=True,
+            terminal="killed",
             final_cost=9.99,
         )
         assert ev.payload["request"]["reason"] == STOP_REASON_BUDGET
+        assert ev.payload["terminal"] == "killed"
+
+    def test_contract03_terminal_string_forms_accepted(self):
+        # Issue #477: contract-03 (ST-04) records the ACTUAL terminal state
+        # as a string — console "exited_error"/"killed"/
+        # "exited_clean_after_kill", agent-studio "cancelled"/"done"/"error".
+        bus = _bus()
+        for state in (
+            "exited_error",
+            "killed",
+            "exited_clean_after_kill",
+            "cancelled",
+            "done",
+            "error",
+        ):
+            ev = emit_stop_evidence(
+                bus,
+                reason=STOP_REASON_CANCEL,
+                requested_at=1700000004.0,
+                receipt="rcpt-%s" % state,
+                terminal=state,
+                final_cost=0.0,
+                session_id="st",
+            )
+            assert ev is not None
+            assert ev.payload["terminal"] == state
 
     def test_natural_completion_emits_nothing(self):
         bus = _bus()
@@ -174,7 +200,7 @@ class TestStopEvidence:
             reason=STOP_REASON_NATURAL,
             requested_at=1700000002.0,
             receipt="rcpt-3",
-            terminal=True,
+            terminal="done",
             final_cost=0.0,
         )
         assert ev is None
@@ -188,7 +214,7 @@ class TestStopEvidence:
             reason=STOP_REASON_CANCEL,
             requested_at=1700000003.0,
             receipt="rcpt-4",
-            terminal=False,
+            terminal="exited_clean_after_kill",
             final_cost=1.5,
             session_id="sj",
         )
@@ -198,7 +224,7 @@ class TestStopEvidence:
         assert len(stop) == 1
         assert stop[0]["payload"]["request"]["reason"] == STOP_REASON_CANCEL
         assert stop[0]["payload"]["receipt"] == "rcpt-4"
-        assert stop[0]["payload"]["terminal"] is False
+        assert stop[0]["payload"]["terminal"] == "exited_clean_after_kill"
         assert stop[0]["payload"]["final_cost"] == 1.5
 
     def test_emitter_fields_validated(self):
@@ -209,6 +235,31 @@ class TestStopEvidence:
                 reason=STOP_REASON_CANCEL,
                 requested_at=1.0,
                 receipt="",
+                terminal="exited_error",
+                final_cost=0.0,
+            )
+        with pytest.raises(GateAuthorityError):
+            emit_stop_evidence(
+                bus,
+                reason=STOP_REASON_CANCEL,
+                requested_at=1.0,
+                receipt="r",
+                terminal="",
+                final_cost=0.0,
+            )
+
+    def test_terminal_bool_rejected(self):
+        # Issue #477 decision: bool is REJECTED, not mapped. A bare
+        # true/false cannot distinguish "exited_error" from "killed" from
+        # "exited_clean_after_kill" — mapping would invent evidence. The
+        # shipped consumers already record strings (contract-03 ST-04).
+        bus = _bus()
+        with pytest.raises(GateAuthorityError):
+            emit_stop_evidence(
+                bus,
+                reason=STOP_REASON_CANCEL,
+                requested_at=1.0,
+                receipt="r",
                 terminal=True,
                 final_cost=0.0,
             )
@@ -218,6 +269,6 @@ class TestStopEvidence:
                 reason=STOP_REASON_CANCEL,
                 requested_at=1.0,
                 receipt="r",
-                terminal="yes",
+                terminal=False,
                 final_cost=0.0,
             )
