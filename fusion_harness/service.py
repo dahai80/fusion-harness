@@ -26,6 +26,7 @@ import socket
 import threading
 from typing import Any, Dict, List, Optional
 
+from fusion_harness.cas_gate import GateAuthority, GateAuthorityError, emit_stop_evidence
 from fusion_harness.tool_admit import (
     VERDICT_ALLOW,
     VERDICT_DENY,
@@ -66,6 +67,8 @@ class HarnessService:
         ledger: Optional[UsageLedger] = None,
         fence: Optional[ToolAdmitFence] = None,
         gates_provider: Any = None,
+        gate_authority: Any = None,
+        lifecycle_bus: Any = None,
     ) -> None:
         self.socket_path = socket_path or default_socket_path()
         self.ledger = ledger if ledger is not None else UsageLedger()
@@ -74,6 +77,12 @@ class HarnessService:
         # Console's gates.query renders these; harness-side gates (human /
         # destructive) register through this hook.
         self.gates_provider = gates_provider
+        # Issue #479: the #474 CAS gate authority + stop-evidence recorder
+        # are exposed over RPC for Go consumers. The authority is created
+        # lazily so gates.* work out of the box; the lifecycle bus is the
+        # journal sink for stop_evidence.report (None = validate + log only).
+        self.gate_authority = gate_authority if gate_authority is not None else GateAuthority()
+        self.lifecycle_bus = lifecycle_bus
         self._sock: Optional[socket.socket] = None
         self._threads: List[threading.Thread] = []
         self._running = False
@@ -211,6 +220,9 @@ class HarnessService:
                         "capabilities": [
                             "usage.query",
                             "gates.query",
+                            "gates.create",
+                            "gates.decide",
+                            "stop_evidence.report",
                             "tool_admit",
                             "approval.resolve",
                             "post_llm",
@@ -220,7 +232,15 @@ class HarnessService:
             if method == "usage.query":
                 return self._result(msg_id, self.usage_query(params))
             if method == "gates.query":
+                if params.get("gate_id"):
+                    return self._result(msg_id, self.gate_authority.query(params["gate_id"]))
                 return self._result(msg_id, self.gates_query(params))
+            if method == "gates.create":
+                return self._result(msg_id, self.gates_create(params))
+            if method == "gates.decide":
+                return self._result(msg_id, self.gates_decide(params))
+            if method == "stop_evidence.report":
+                return self._result(msg_id, self.stop_evidence_report(params))
             if method == "tool_admit":
                 return self._result(msg_id, self.tool_admit(params))
             if method == "approval.resolve":
@@ -230,6 +250,10 @@ class HarnessService:
             if method == "post_llm":
                 return self._result(msg_id, self._post_llm(params))
             return self._error(msg_id, ERR_METHOD_NOT_FOUND, "unknown method %r" % method)
+        except GateAuthorityError as exc:
+            # Issue #479: string code for the CAS gate surface — console
+            # decodes string codes, a double-decide loser must read why.
+            return self._error(msg_id, "gate_error", str(exc))
         except (ToolAdmitError, ValueError) as exc:
             return self._error(msg_id, ERR_INVALID_PARAMS, str(exc))
         except Exception as exc:  # noqa: BLE001 — RPC boundary must not kill conn
@@ -237,6 +261,40 @@ class HarnessService:
             return self._error(msg_id, ERR_INTERNAL, str(exc))
 
     # -- method handlers ---------------------------------------------------
+
+    def gates_create(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """gates.create (#474 contract): open a human-approval gate."""
+        return self.gate_authority.create(
+            gate_type=str(params.get("gate_type", "")),
+            ref=str(params.get("ref", "")),
+            payload=params.get("payload") or {},
+            deadline=params.get("deadline"),
+            session_id=str(params.get("session_id", "")),
+        )
+
+    def gates_decide(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """gates.decide (#474 contract): compare-and-swap decide."""
+        return self.gate_authority.decide(
+            gate_id=str(params.get("gate_id", "")),
+            decision=str(params.get("decision", "")),
+            actor=str(params.get("actor", "")),
+            cas_token=str(params.get("cas_token", "")),
+            session_id=str(params.get("session_id", "")),
+        )
+
+    def stop_evidence_report(self, params: Dict[str, Any]) -> Dict[str, Any]:
+        """stop_evidence.report (#477/#474 contract): emitters report, the
+        harness records. Natural completion emits nothing (emitted=False)."""
+        ev = emit_stop_evidence(
+            self.lifecycle_bus,
+            reason=str(params.get("reason", "")),
+            requested_at=params.get("requested_at"),
+            receipt=str(params.get("receipt", "")),
+            terminal=str(params.get("terminal", "")),
+            final_cost=params.get("final_cost"),
+            session_id=str(params.get("session_id", "")),
+        )
+        return {"ok": True, "emitted": ev is not None}
 
     def usage_query(self, params: Dict[str, Any]) -> Dict[str, Any]:
         """usage.query with console wire keys: rows carry ts + session_id
