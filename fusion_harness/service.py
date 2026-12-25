@@ -425,13 +425,20 @@ def start_unix_server(
     ledger: Optional[UsageLedger] = None,
     fence: Optional[ToolAdmitFence] = None,
     gates_provider: Any = None,
+    gate_authority: Any = None,
+    lifecycle_bus: Any = None,
 ) -> HarnessService:
     """Start the shared harness UDS service and return the running server.
 
     Socket path resolution: explicit arg > FUSION_HARNESS_SOCKET >
     $FUSION_HOME/run/harness.sock."""
     server = HarnessService(
-        socket_path=socket_path, ledger=ledger, fence=fence, gates_provider=gates_provider
+        socket_path=socket_path,
+        ledger=ledger,
+        fence=fence,
+        gates_provider=gates_provider,
+        gate_authority=gate_authority,
+        lifecycle_bus=lifecycle_bus,
     )
     server.start()
     return server
