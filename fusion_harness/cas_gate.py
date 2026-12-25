@@ -182,7 +182,7 @@ def emit_stop_evidence(
     reason: str,
     requested_at: Any,
     receipt: str,
-    terminal: bool,
+    terminal: str,
     final_cost: Any,
     session_id: str = "",
 ) -> Optional[Any]:
@@ -202,8 +202,16 @@ def emit_stop_evidence(
         )
     if not receipt:
         raise GateAuthorityError("stop evidence receipt is required")
-    if not isinstance(terminal, bool):
-        raise GateAuthorityError("stop evidence terminal must be bool")
+    # Issue #477: contract-03 (ST-04) records the ACTUAL terminal state as
+    # a string ("exited_error", "killed", "exited_clean_after_kill",
+    # "cancelled", "done", "error"). Booleans are rejected, not mapped — a
+    # bare true/false cannot distinguish exited_error from killed from
+    # exited_clean_after_kill, so a mapping would invent evidence.
+    if not isinstance(terminal, str) or not terminal.strip():
+        raise GateAuthorityError(
+            "stop evidence terminal must be a non-empty contract-03 terminal-state string"
+        )
+    terminal = terminal.strip()
     if not isinstance(final_cost, (int, float)) or isinstance(final_cost, bool):
         raise GateAuthorityError("stop evidence final_cost must be numeric")
     payload = {
