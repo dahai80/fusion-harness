@@ -24,7 +24,10 @@ from fusion_harness.usage_query import UsageLedger
 logger = logging.getLogger("fusion_harness.daemon")
 
 
-def main(argv=None) -> int:
+def build_server(argv=None):
+    """Parse flags, wire ledger + stop-evidence journal, start the socket
+    server, return it. Split from main() so tests can drive the wiring
+    without signal-handler main-thread constraints."""
     parser = argparse.ArgumentParser(
         prog="fusion-harnessd",
         description="Shared harness UDS daemon: Gateway ingest + Console usage.query on one socket.",
@@ -38,6 +41,11 @@ def main(argv=None) -> int:
         "--ledger",
         default="",
         help="SQLite usage ledger path (default: in-memory unless FUSION_HARNESS_LEDGER is set)",
+    )
+    parser.add_argument(
+        "--jsonl-dir",
+        default="",
+        help="LifecycleBus JSONL journal dir (default: $FUSION_HARNESS_JSONL_DIR or unset)",
     )
     parser.add_argument("--verbose", action="store_true", help="debug logging")
     args = parser.parse_args(argv)
@@ -57,7 +65,35 @@ def main(argv=None) -> int:
     socket_path = args.socket or default_socket_path()
     logger.info("starting shared daemon on %s", socket_path)
 
-    server = start_unix_server(socket_path=socket_path, ledger=UsageLedger(ledger_path))
+    # Issue #482: wire the stop-evidence journal sink — without it every
+    # real deployment gets emitted: false and the authority record is lost
+    # on daemon exit. Flag > env > unset (warn, mirroring the ledger rule).
+    jsonl_dir = args.jsonl_dir or os.environ.get("FUSION_HARNESS_JSONL_DIR", "")
+    lifecycle_bus = None
+    if jsonl_dir:
+        from fusion_harness import LifecycleBus
+
+        lifecycle_bus = LifecycleBus(jsonl_dir=jsonl_dir)
+        logger.info("stop-evidence journal at %s", jsonl_dir)
+    else:
+        logger.warning(
+            "no --jsonl-dir given: stop_evidence.report is validated but not "
+            "journaled (authority record lost on exit)"
+        )
+
+    server = start_unix_server(
+        socket_path=socket_path,
+        ledger=UsageLedger(ledger_path),
+        lifecycle_bus=lifecycle_bus,
+    )
+    logger.info(
+        "fusion-harnessd ready: clients = gateway (hello/pre_llm/post_llm), console (usage.query/gates.query/tool_admit)"
+    )
+    return server
+
+
+def main(argv=None) -> int:
+    server = build_server(argv)
     stop = threading.Event()
 
     def _handle_signal(signum, frame):
@@ -66,9 +102,6 @@ def main(argv=None) -> int:
 
     signal.signal(signal.SIGTERM, _handle_signal)
     signal.signal(signal.SIGINT, _handle_signal)
-    logger.info(
-        "fusion-harnessd ready: clients = gateway (hello/pre_llm/post_llm), console (usage.query/gates.query/tool_admit)"
-    )
     while not stop.is_set():
         stop.wait(1.0)
     server.stop()

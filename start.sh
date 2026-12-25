@@ -54,8 +54,13 @@ start() {
         return 0
     fi
     echo "harness: starting on $SOCKET (ledger $DB)"
+    JSONL_ARGS=""
+    if [ -n "$FUSION_HARNESS_JSONL_DIR" ]; then
+        JSONL_ARGS="--jsonl-dir $FUSION_HARNESS_JSONL_DIR"
+        echo "harness: stop-evidence journal at $FUSION_HARNESS_JSONL_DIR"
+    fi
     nohup "$PYTHON" -m fusion_harness.daemon \
-        --socket "$SOCKET" --ledger "$DB" \
+        --socket "$SOCKET" --ledger "$DB" $JSONL_ARGS \
         >> "$LOGFILE" 2>&1 &
     echo $! > "$PIDFILE"
     for _ in $(seq 1 30); do
