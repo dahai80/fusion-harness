@@ -179,6 +179,7 @@ from fusion_harness.team import (
     TeamDefinition,
     TeamMember,
 )
+from fusion_harness.pareto_frontier import ParetoPoint, pareto_front, select_profile
 from fusion_harness.tier_policy import TIER_POLICY, recommend_tier
 from fusion_harness.scoped_permissions import (
     ScopedPermission,
@@ -440,6 +441,9 @@ def load_contract(name: str) -> dict[str, Any]:
 
 
 __all__ = [
+    "ParetoPoint",
+    "pareto_front",
+    "select_profile",
     "KERNEL_VERSION",
     "load_contract",
     "TraceEmitter",

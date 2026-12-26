@@ -217,6 +217,36 @@ class EvolutionMemory:
         logger.debug("group_by_root_cause component=%s groups=%d", component, len(out))
         return out
 
+    def frontier_points(self) -> List["Any"]:
+        """Pareto points from keep/inconclusive records with metrics.
+
+        Rollback records never contribute. Records without parsable
+        metrics are skipped with a loud warning carrying the change id.
+        """
+        from fusion_harness.pareto_frontier import metrics_from_record
+
+        pts = []
+        for record in self._records:
+            if record.verdict == "rollback":
+                continue
+            point = metrics_from_record(record)
+            if point is None:
+                logger.warning(
+                    "evolution record lacks usable metrics, skipped from "
+                    "frontier: change_id=%s component=%s",
+                    record.change_id,
+                    record.component,
+                )
+                continue
+            pts.append(point)
+        return pts
+
+    def frontier(self) -> List["Any"]:
+        """Deterministic Pareto frontier over this memory's records."""
+        from fusion_harness.pareto_frontier import pareto_front
+
+        return pareto_front(self.frontier_points())
+
     def counts(self) -> Dict[str, int]:
         out = {v: 0 for v in VERDICTS}
         for r in self._records:
