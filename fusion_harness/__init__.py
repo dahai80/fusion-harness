@@ -180,6 +180,13 @@ from fusion_harness.team import (
     TeamMember,
 )
 from fusion_harness.pareto_frontier import ParetoPoint, pareto_front, select_profile
+from fusion_harness.profile_policy import (
+    HARNESS_PROFILES,
+    HarnessProfile,
+    UnknownProfileError,
+    get_profile,
+    recommend_profile,
+)
 from fusion_harness.tier_policy import TIER_POLICY, recommend_tier
 from fusion_harness.scoped_permissions import (
     ScopedPermission,
@@ -441,6 +448,11 @@ def load_contract(name: str) -> dict[str, Any]:
 
 
 __all__ = [
+    "HARNESS_PROFILES",
+    "HarnessProfile",
+    "UnknownProfileError",
+    "get_profile",
+    "recommend_profile",
     "ParetoPoint",
     "pareto_front",
     "select_profile",
