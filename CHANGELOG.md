@@ -22,6 +22,7 @@ source_of_truth:
 
 - `fusion_harness/dispatch.py`: `Dispatcher` — outbox dispatch policy layer with durable rate limiting (`delivered_since` window budget) and `(node_id, action)` batch merging; root exports `Dispatcher`, `DispatchReport` (contract §57).
 - `fusion_harness/principles.py`: `PrincipleLibrary` — EvolveR (arXiv 2510.16079) principle scoring (`s(p)=(successes+1)/(uses+2)` Laplace), normalized-text dedup, periodic low-scorer pruning, atomic JSONL persistence; root exports `PrincipleLibrary`, `Principle` (contract §58).
+- `fusion_harness/hpo.py`: Self-HPO deterministic pieces — `FailingCaseLibrary` (recurrence-tracked moving search set feeding `evolve_prompt` fixtures) and `ReSearchGate` (fingerprint-based re-search trigger after policy changes); root exports both (contract §59).
 
 ### Added
 
