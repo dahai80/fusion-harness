@@ -55,13 +55,16 @@ class GateManifest:
                 or not all(isinstance(t, str) and t.strip() for t in task_ids)
             ):
                 raise NightGateError(
-                    "manifest suite class %r has an empty/invalid task list" % task_class
+                    "manifest suite class %r has an empty/invalid task list"
+                    % task_class
                 )
             clean[str(task_class)] = list(task_ids)
         return cls(
             suite=clean,
             epoch=int(data.get("epoch", 0)),
-            incumbents={str(k): str(v) for k, v in (data.get("incumbents") or {}).items()},
+            incumbents={
+                str(k): str(v) for k, v in (data.get("incumbents") or {}).items()
+            },
             previous={str(k): str(v) for k, v in (data.get("previous") or {}).items()},
             created_ts=int(data.get("created_ts", 0)),
         )
@@ -157,16 +160,21 @@ class NightGate:
                         task_class,
                         "hold",
                         incumbent,
-                        reason="insufficient epochs with complete profile grid",
+                        reason="insufficient incumbent epochs (need %d, have %d)"
+                        % (self.promote_epochs, len(epochs)),
                     )
                 )
                 continue
             window = epochs[-self.promote_epochs :]
-            rollback = self._rollback_check(task_class, incumbent, means, epochs, window)
+            rollback = self._rollback_check(
+                task_class, incumbent, means, epochs, window
+            )
             if rollback is not None:
                 decisions.append(rollback)
                 continue
-            decisions.append(self._promotion_check(task_class, incumbent, per_epoch, window))
+            decisions.append(
+                self._promotion_check(task_class, incumbent, per_epoch, window)
+            )
         return decisions
 
     def apply(self, decisions: List[GateDecision]) -> None:
@@ -191,10 +199,19 @@ class NightGate:
             EvolutionRecord(
                 component="night_gate",
                 rationale="night_gate %s: class=%s incumbent=%s -> %s (%s)"
-                % (d.action, d.task_class, d.incumbent, d.candidate or d.revert_to, d.reason),
-                predicted_outcomes=["%s keeps pass_rate, reduces cost_per_task" % d.task_class],
+                % (
+                    d.action,
+                    d.task_class,
+                    d.incumbent,
+                    d.candidate or d.revert_to,
+                    d.reason,
+                ),
+                predicted_outcomes=[
+                    "%s keeps pass_rate, reduces cost_per_task" % d.task_class
+                ],
                 observed_outcomes=[
-                    "gate decision epoch %d" % (self.manifest.epoch if self.manifest else 0)
+                    "gate decision epoch %d"
+                    % (self.manifest.epoch if self.manifest else 0)
                 ],
                 verdict="keep",
                 eval_context={"gate": True, "decision": d.as_dict()},
@@ -225,9 +242,9 @@ class NightGate:
                     getattr(record, "change_id", "?"),
                 )
                 continue
-            buckets.setdefault(task_class, {}).setdefault(epoch, {}).setdefault(profile, []).append(
-                (pass_rate, cost)
-            )
+            buckets.setdefault(task_class, {}).setdefault(epoch, {}).setdefault(
+                profile, []
+            ).append((pass_rate, cost))
         means: Dict[str, Dict[int, Dict[str, Dict[str, float]]]] = {}
         for task_class, epochs in buckets.items():
             for epoch, profiles in epochs.items():
@@ -259,7 +276,10 @@ class NightGate:
             baseline = fmean(inc[e][incumbent]["pass"] for e in baseline_epochs)
         except KeyError:
             return None
-        if all(inc[e][incumbent]["pass"] < baseline - self.rollback_drop for e in guard_epochs):
+        if all(
+            inc[e][incumbent]["pass"] < baseline - self.rollback_drop
+            for e in guard_epochs
+        ):
             revert_to = self.manifest.previous.get(task_class, DEFAULT_INCUMBENT)
             if revert_to == incumbent:
                 revert_to = DEFAULT_INCUMBENT
@@ -314,14 +334,18 @@ class NightGate:
                 break
         if best is None:
             return GateDecision(
-                task_class, "hold", incumbent, reason="no candidate dominated the window"
+                task_class,
+                "hold",
+                incumbent,
+                reason="no candidate dominated the window",
             )
         return GateDecision(
             task_class,
             "promote",
             incumbent,
             candidate=best,
-            reason="dominated incumbent for %d consecutive epochs" % self.promote_epochs,
+            reason="dominated incumbent for %d consecutive epochs"
+            % self.promote_epochs,
         )
 
     def _load(self) -> Optional[GateManifest]:
