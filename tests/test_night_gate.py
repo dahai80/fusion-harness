@@ -33,7 +33,11 @@ def _record(task_class, profile, epoch, pass_rate, cost, verdict="keep"):
             "task_class": task_class,
             "profile": profile,
             "epoch": epoch,
-            "metrics": {"pass_rate": pass_rate, "cost_per_task": cost, "profile": profile},
+            "metrics": {
+                "pass_rate": pass_rate,
+                "cost_per_task": cost,
+                "profile": profile,
+            },
         },
     )
 
@@ -70,7 +74,10 @@ class TestManifest:
         gate.load_or_create(SUITE)
         gate.start_epoch()
         gate.start_epoch()
-        edited = {"decision": ["d1", "d2", "d3", "d4", "d6"], "tool_call": SUITE["tool_call"]}
+        edited = {
+            "decision": ["d1", "d2", "d3", "d4", "d6"],
+            "tool_call": SUITE["tool_call"],
+        }
         m = gate.load_or_create(edited)
         assert m.epoch == 0
         assert m.suite == edited
@@ -98,6 +105,8 @@ class TestEvaluate:
         decisions = gate.evaluate()
         by_class = {d.task_class: d for d in decisions}
         assert by_class["decision"].action == "hold"
+        assert "insufficient incumbent epochs" in by_class["decision"].reason
+        assert "need 3" in by_class["decision"].reason
 
     def test_promotion_after_dominant_window(self, tmp_path):
         memory = EvolutionMemory()

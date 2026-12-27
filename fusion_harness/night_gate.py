@@ -157,7 +157,8 @@ class NightGate:
                         task_class,
                         "hold",
                         incumbent,
-                        reason="insufficient epochs with complete profile grid",
+                        reason="insufficient incumbent epochs (need %d, have %d)"
+                        % (self.promote_epochs, len(epochs)),
                     )
                 )
                 continue
@@ -191,7 +192,13 @@ class NightGate:
             EvolutionRecord(
                 component="night_gate",
                 rationale="night_gate %s: class=%s incumbent=%s -> %s (%s)"
-                % (d.action, d.task_class, d.incumbent, d.candidate or d.revert_to, d.reason),
+                % (
+                    d.action,
+                    d.task_class,
+                    d.incumbent,
+                    d.candidate or d.revert_to,
+                    d.reason,
+                ),
                 predicted_outcomes=["%s keeps pass_rate, reduces cost_per_task" % d.task_class],
                 observed_outcomes=[
                     "gate decision epoch %d" % (self.manifest.epoch if self.manifest else 0)
@@ -314,7 +321,10 @@ class NightGate:
                 break
         if best is None:
             return GateDecision(
-                task_class, "hold", incumbent, reason="no candidate dominated the window"
+                task_class,
+                "hold",
+                incumbent,
+                reason="no candidate dominated the window",
             )
         return GateDecision(
             task_class,
