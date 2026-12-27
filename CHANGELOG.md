@@ -21,6 +21,7 @@ source_of_truth:
 ### Added
 
 - `fusion_harness/dispatch.py`: `Dispatcher` — outbox dispatch policy layer with durable rate limiting (`delivered_since` window budget) and `(node_id, action)` batch merging; root exports `Dispatcher`, `DispatchReport` (contract §57).
+- `fusion_harness/principles.py`: `PrincipleLibrary` — EvolveR (arXiv 2510.16079) principle scoring (`s(p)=(successes+1)/(uses+2)` Laplace), normalized-text dedup, periodic low-scorer pruning, atomic JSONL persistence; root exports `PrincipleLibrary`, `Principle` (contract §58).
 
 ### Added
 
