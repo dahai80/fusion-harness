@@ -20,7 +20,6 @@ source_of_truth:
 
 
 Part of the **Fusion** ecosystem: local-first AI infrastructure for Apple Silicon. Zero-dependency Python stdlib Agent runtime kernel. Built-in deny-first permissions, CaMeL-style taint provenance, budget funnels, replayable logs & context compaction. Explore the full stack on the [dahai80 GitHub profile](https://github.com/dahai80).
-<!-- readme-search-keywords -->
 **Zero-dependency Python stdlib Agent runtime kernel — deny-first permissions, CaMeL-style taint provenance, budget funnels, replayable logs, and context compaction.**
 
 *Part of the [Fusion](https://github.com/dahai80) local-first AI stack · Pure stdlib, zero external deps*
