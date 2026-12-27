@@ -337,6 +337,7 @@ from fusion_harness.horizon import (
 )
 from fusion_harness.inbox import EventInbox, InboxEvent
 from fusion_harness.timers import Timer, TimerStore
+from fusion_harness.dispatch import DispatchReport, Dispatcher
 from fusion_harness.report_gate import FAILURE_LEXEMES, GateVerdict, verify_report
 from fusion_harness.outbox import (
     OUTCOME_FAILED,
@@ -706,6 +707,8 @@ __all__ = [
     "InboxEvent",
     "Timer",
     "TimerStore",
+    "DispatchReport",
+    "Dispatcher",
     "OUTCOME_FAILED",
     "OUTCOME_OK",
     "OUTCOME_UNKNOWN",

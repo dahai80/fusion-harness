@@ -20,6 +20,10 @@ source_of_truth:
 
 ### Added
 
+- `fusion_harness/dispatch.py`: `Dispatcher` — outbox dispatch policy layer with durable rate limiting (`delivered_since` window budget) and `(node_id, action)` batch merging; root exports `Dispatcher`, `DispatchReport` (contract §57).
+
+### Added
+
 - Durable timers (#research always-on primitives): `TimerStore` + `Timer` in `fusion_harness/timers.py` — sqlite3-backed one-shot (`delay_s`/`due_at`) and recurring (`interval_s`) agent-scheduled timers that survive restart and fire into the `EventInbox` as `source="timer"` events (submit-first-then-mark, inbox dedup key collapses the crash window). Recurring timers are reminders, not streams: missed slots after downtime fire once and jump to the next future slot. Root-exported; contract §56.
 
 ## 0.76.1 (2026-12-27)
