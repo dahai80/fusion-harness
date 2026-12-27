@@ -335,6 +335,7 @@ from fusion_harness.horizon import (
     summarize,
     wilson_ci,
 )
+from fusion_harness.inbox import EventInbox, InboxEvent
 from fusion_harness.report_gate import FAILURE_LEXEMES, GateVerdict, verify_report
 from fusion_harness.outbox import (
     OUTCOME_FAILED,
@@ -700,6 +701,8 @@ __all__ = [
     "LoopDetector",
     "TopologyError",
     "TopologySelector",
+    "EventInbox",
+    "InboxEvent",
     "OUTCOME_FAILED",
     "OUTCOME_OK",
     "OUTCOME_UNKNOWN",

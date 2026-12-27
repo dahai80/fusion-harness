@@ -16,6 +16,12 @@ source_of_truth:
 
 # Changelog
 
+## 0.76.1 (2026-12-27)
+
+### Added
+
+- Durable event inbox (#research always-on primitives): `EventInbox` + `InboxEvent` in `fusion_harness/inbox.py` — sqlite3-backed cross-run event trigger surface with dedup keys, single-worker batch claim, stale-claim reclaim for crash recovery, and terminal complete/fail. Root-exported; contract §55.
+
 ## 0.71.0 (2026-12-21)
 
 ### Added
