@@ -125,9 +125,7 @@ class TestRateLimit:
         # Three more arrive inside the same window: only 1 delivery left.
         for i in range(3):
             _commit(store, f"run-new-{i}", "mailer", "send")
-        report = Dispatcher(store, max_per_window=2, window_s=60.0).drain(
-            lambda b: "ok"
-        )
+        report = Dispatcher(store, max_per_window=2, window_s=60.0).drain(lambda b: "ok")
         assert report.batches == 1
         assert store.pending_count() == 2
 
@@ -137,9 +135,7 @@ class TestRateLimit:
         Dispatcher(store, max_per_window=2, window_s=60.0).drain(lambda b: "ok")
         assert store.pending_count() == 1
         clock.advance(61.0)
-        report = Dispatcher(store, max_per_window=2, window_s=60.0).drain(
-            lambda b: "ok"
-        )
+        report = Dispatcher(store, max_per_window=2, window_s=60.0).drain(lambda b: "ok")
         assert report.batches == 1 and store.pending_count() == 0
 
 
