@@ -462,6 +462,16 @@ class OutboxStore:
         ).fetchone()
         return int(row["n"])
 
+    def delivered_since(self, since: float) -> int:
+        # Durable delivery count for dispatch rate limiting: done rows in
+        # the window [since, now). updated_at is the settle timestamp, so
+        # the budget survives process restarts without a separate table.
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM outbox WHERE status = ? AND updated_at >= ?",
+            (DONE, float(since)),
+        ).fetchone()
+        return int(row["n"])
+
 
 def execute_effect_guarded(
     store: OutboxStore,
