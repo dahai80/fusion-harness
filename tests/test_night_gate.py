@@ -181,9 +181,7 @@ class TestEvaluate:
                     memory.append(_record("decision", profile, epoch, rate, cost))
         # a rollback-annotated bad run must not poison the means
         for _ in range(5):
-            memory.append(
-                _record("decision", "lite", 3, 0.10, 50.0, verdict="rollback")
-            )
+            memory.append(_record("decision", "lite", 3, 0.10, 50.0, verdict="rollback"))
         by_class = {d.task_class: d for d in gate.evaluate()}
         assert by_class["decision"].action == "promote"
         assert by_class["decision"].candidate == "lite"
