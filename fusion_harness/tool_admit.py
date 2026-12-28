@@ -273,6 +273,65 @@ class ToolAdmitFence:
         )
         return req
 
+    def consume_approval(
+        self,
+        approval_id: str,
+        tool_input: Dict[str, Any],
+        expected_version: int,
+    ) -> ApprovalRequest:
+        """Single-use redemption binding execution to the approved bytes.
+
+        G2 mediated-execution (vHarness 2612.20556) mapping: an approved
+        approval is redeemable exactly once, only for the exact argument
+        bytes that were approved (content_sha256 match), and only by a
+        caller that saw the post-decision version (CAS). The executor must
+        call this immediately before OS dispatch; a mutated or replayed
+        invocation raises instead of executing."""
+        req = self._approvals.get(approval_id)
+        if req is None:
+            raise ToolAdmitError("unknown approval_id %r" % approval_id)
+        if req.status != "approved":
+            raise ToolAdmitError(
+                "approval %s not redeemable: status=%s" % (approval_id, req.status)
+            )
+        if req.version != expected_version:
+            raise ToolAdmitError(
+                "CAS conflict: expected_version %d != current %d" % (expected_version, req.version)
+            )
+        input_sha = _content_sha256(copy.deepcopy(tool_input))
+        if input_sha != req.content_sha256:
+            self._audit(
+                req.tool_name,
+                VERDICT_DENY,
+                req.agent_id,
+                req.session_id,
+                req.trace_id,
+                "redemption: argument bytes differ from approved content",
+            )
+            logger.warning(
+                "approval %s redemption refused: argument bytes differ (approved=%s got=%s)",
+                approval_id,
+                req.content_sha256[:12],
+                input_sha[:12],
+            )
+            raise ToolAdmitError(
+                "approval %s: argument bytes differ from approved content" % approval_id
+            )
+        req.status = "consumed"
+        req.version += 1
+        req.decided_at = time.time()
+        req.decided_by = "executor"
+        self._audit(
+            req.tool_name,
+            VERDICT_ALLOW,
+            req.agent_id,
+            req.session_id,
+            req.trace_id,
+            "redemption: single-use consumption by executor",
+        )
+        logger.info("approval %s consumed (single-use redemption)", approval_id)
+        return req
+
     def query_audit(self, trace_id: str = "", session_id: str = "") -> List[AuditEntry]:
         out = self.audit_log
         if trace_id:
