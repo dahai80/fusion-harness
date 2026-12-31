@@ -58,7 +58,7 @@ export FUSION_FUNNEL_PERMISSIONS=off   # 或 FUSION_FUNNEL_REQUIRE_PERMISSIONS=0
 账本验证新版用量数据，按租户和请求去重并拒绝内容冲突的重放。旧版 Socket
 继续传送旧版计量事件，其中的租户标签只用于旧版筛选；新版结算必须等服务间
 来源认证接通后才能通过 Socket 启用。
-参见 [FP-002 契约与合成样例](docs/contract.md#fp-002-task-identity-and-usage-settlement-unreleased)。
+参见 [FP-002 契约与合成样例](docs/contracts/task-settlement-v1.md)。
 
 ## 安装
 

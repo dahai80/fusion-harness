@@ -107,7 +107,7 @@ rejects conflicting replays for the same tenant and request. The legacy
 socket dispatcher still carries unversioned accounting; tenant labels there
 are for filtering only. Sending v1 over the wire requires authenticated
 ingress; a Unix socket alone does not authenticate the sender. See the
-[FP-002 contract and fixture](docs/contract.md#fp-002-task-identity-and-usage-settlement-unreleased).
+[FP-002 contract and fixture](docs/contracts/task-settlement-v1.md).
 
 ## Release highlights (0.72.0)
 
