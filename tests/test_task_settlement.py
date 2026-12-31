@@ -8,6 +8,7 @@ import pytest
 from fusion_harness.funnels import LLMFunnel
 from fusion_harness.post_llm_push import PostLlmDispatcher, PostLlmEvent
 from fusion_harness.service import HarnessService
+from fusion_harness.sidecar import BudgetStub
 from fusion_harness.telemetry_spool import TelemetrySpool
 from fusion_harness.uds_ingest import UdsIngestServer
 from fusion_harness.usage_query import UsageLedger
@@ -31,7 +32,8 @@ def test_job_roundtrip_and_child_attempts(settlement):
         assert child.to_record() == {**job, "attempt_id": child.attempt_id}
 
 
-def test_funnel_and_sqlite_roundtrip(settlement, tmp_path):
+@pytest.mark.parametrize("with_budget", [False, True], ids=["no-budget", "budget"])
+def test_funnel_and_sqlite_roundtrip(settlement, tmp_path, with_budget):
     identity = settlement["task_identity"]
     work = WorkContext.from_record({k: v for k, v in identity.items() if k != "request_id"})
     ctx = bind(
@@ -46,12 +48,14 @@ def test_funnel_and_sqlite_roundtrip(settlement, tmp_path):
     ledger = UsageLedger(path)
     responses = []
     legacy = []
+    budget = BudgetStub() if with_budget else None
 
     def settlement_sink(event):
         responses.append(event.to_payload())
         ledger.record_post_llm(event, tenant_id="tenant-19")
 
     LLMFunnel(
+        budget_ref=budget,
         provider="fixture-provider",
         post_llm_dispatcher=SimpleNamespace(dispatch=legacy.append),
         settlement_sink=settlement_sink,
@@ -69,6 +73,40 @@ def test_funnel_and_sqlite_roundtrip(settlement, tmp_path):
     assert ledger.query(session_id="work-item-13")["rows"] == []
     assert ledger.record_post_llm(responses[0], tenant_id="tenant-19") is False
     ledger.close()
+
+
+@pytest.mark.parametrize("with_budget", [False, True], ids=["no-budget", "budget"])
+def test_anthropic_cache_usage_settles_to_sqlite(settlement, tmp_path, with_budget):
+    work = WorkContext.from_record(settlement["task_identity"])
+    ctx = bind(SimpleNamespace(request_id=settlement["request_id"]), work)
+    budget = BudgetStub() if with_budget else None
+    ledger = UsageLedger(str(tmp_path / "usage.db"))
+    payloads = []
+
+    def settle(event):
+        assert ledger.record_post_llm(event, tenant_id="tenant-19")
+        payloads.append(event.to_payload())
+
+    try:
+        LLMFunnel(budget_ref=budget, settlement_sink=settle).post_llm(
+            ctx,
+            model="fixture-model",
+            usage={
+                "input_tokens": 100,
+                "cache_read_input_tokens": 80,
+                "cache_creation_input_tokens": 20,
+                "output_tokens": 50,
+            },
+        )
+        [row] = ledger.query(tenant_id="tenant-19")["rows"]
+        assert (row["tokens_in"], row["tokens_out"]) == (120, 50)
+        [payload] = payloads
+        assert (payload["raw_tokens"], payload["cached_tokens"]) == (250, 80)
+        assert (payload["prompt_total"], payload["metered_tokens"]) == (200, 170)
+        if budget is not None:
+            assert budget.spent_tokens == 170
+    finally:
+        ledger.close()
 
 
 def test_explicit_sink_mints_distinct_call_ids_and_leaves_unbound_calls_legacy(settlement):

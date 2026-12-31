@@ -103,8 +103,10 @@ the full environment variable table.
 A host can use `LLMFunnel(settlement_sink=...)` to send a bound job's per-call
 settlement to a trusted in-process callback. The callback supplies the tenant
 separately to `UsageLedger.record_post_llm`. The ledger validates v1 usage and
-rejects conflicting replays for the same tenant and request. The legacy
-socket dispatcher still carries unversioned accounting; tenant labels there
+rejects conflicting replays for the same tenant and request. V1 raw totals
+include cache reads and writes; metering excludes cache reads but includes
+cache writes and output. The legacy socket dispatcher still carries
+unversioned accounting; tenant labels there
 are for filtering only. Sending v1 over the wire requires authenticated
 ingress; a Unix socket alone does not authenticate the sender. See the
 [FP-002 contract and fixture](docs/contracts/task-settlement-v1.md).

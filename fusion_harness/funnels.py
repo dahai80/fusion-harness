@@ -1087,6 +1087,21 @@ class LLMFunnel:
         parse_error: bool = False,
     ) -> None:
         self.calls += 1
+        identity = None
+        if usage and self.settlement_sink is not None:
+            work = getattr(ctx, "work_context", None)
+            if isinstance(work, WorkContext):
+                record = work.to_record()
+                if record.get("schema") == TASK_IDENTITY_SCHEMA:
+                    record.pop("arm", None)
+                    identity = record
+        if identity is not None:
+            # Use the same normalized counts for v1 budget input and settlement.
+            prompt_total, cached = CacheTelemetry._extract(usage)
+            cached = cached or int(usage.get("prompt_cached", 0) or 0)
+            completion_total = int(
+                usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
+            )
         # N8 metering: feed per-call usage into the wired budget. Billing is
         # unconditional on parse success (issue #91): a billed call whose
         # output failed to parse still counts against the budget — the
@@ -1100,8 +1115,12 @@ class LLMFunnel:
             # are billed at a fraction of the full price — caps meter the
             # uncached remainder only. Cache telemetry above still tracks
             # raw totals.
-            prompt_tokens = billable_prompt_tokens(usage)
-            completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+            if identity is not None:
+                prompt_tokens = max(0, prompt_total - cached)
+                completion_tokens = completion_total
+            else:
+                prompt_tokens = billable_prompt_tokens(usage)
+                completion_tokens = int(usage.get("completion_tokens", 0) or 0)
             spent_before = _budget_spent(budget)
             try:
                 budget.record_usage(prompt_tokens, completion_tokens, graph_id=graph_id)
@@ -1122,36 +1141,21 @@ class LLMFunnel:
         # cost rows. Dispatch never raises; a dead subscriber spools.
         settlement_failure = None
         if usage and (self.post_llm_dispatcher is not None or self.settlement_sink is not None):
-            identity = None
             try:
                 from fusion_harness.post_llm_push import build_post_llm_event
 
-                work = getattr(ctx, "work_context", None)
-                if self.settlement_sink is not None and isinstance(work, WorkContext):
-                    record = work.to_record()
-                    if record.get("schema") == TASK_IDENTITY_SCHEMA:
-                        record.pop("arm", None)
-                        identity = record
-
-                # Issue #431: use the module's own extractor so Anthropic-
-                # style usage (input_tokens / output_tokens / cache_*_input
-                # _tokens) is counted the same way billable_prompt_tokens
-                # counts it. Hand-extracting only OpenAI-style keys yielded
-                # prompt_total=0 and a NEGATIVE metered_tokens (0 - cached),
-                # which build_post_llm_event rejects, dropping the whole
-                # settlement row inside the swallowed except.
-                extracted_total, extracted_cached = CacheTelemetry._extract(usage)
-                prompt_total = (
-                    int(usage.get("prompt_tokens", 0) or 0)
-                    or int(usage.get("input_tokens", 0) or 0)
-                    or extracted_total
-                )
-                completion_total = int(
-                    usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
-                )
-                # Issue #378 F4: same extraction as CacheTelemetry — nested
-                # OpenAI prompt_tokens_details.cached_tokens was reported 0.
-                cached = extracted_cached or int(usage.get("prompt_cached", 0) or 0)
+                if identity is None:
+                    # Preserve the unversioned wire totals used by legacy consumers.
+                    extracted_total, extracted_cached = CacheTelemetry._extract(usage)
+                    prompt_total = (
+                        int(usage.get("prompt_tokens", 0) or 0)
+                        or int(usage.get("input_tokens", 0) or 0)
+                        or extracted_total
+                    )
+                    completion_total = int(
+                        usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
+                    )
+                    cached = extracted_cached or int(usage.get("prompt_cached", 0) or 0)
                 # Issue #400: a turn can carry several billable requests.
                 request_id = str(
                     getattr(ctx, "request_id", "")
