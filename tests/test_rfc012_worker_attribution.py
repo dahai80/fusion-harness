@@ -27,11 +27,13 @@ def test_agent_name_becomes_source():
     assert rows[0]["source"] == "agent:worker-x"
     assert rows[0]["tokens_in"] == 8
     assert rows[0]["tokens_out"] == 3
-    # tenant_id is stored and filterable via query(tenant_id=...), not returned in rows
+    # Producer-supplied tenant remains an unverified filter for legacy readers only.
+    legacy = ledger.query(session_id="WI-1", tenant_id="team-t", include_settlements=False)
+    assert legacy["rows"][0]["source"] == "agent:worker-x"
+    assert ledger.query(session_id="WI-1", tenant_id="team-t")["rows"] == []
     assert (
-        ledger.query(session_id="WI-1", tenant_id="team-t")["rows"][0]["source"] == "agent:worker-x"
+        ledger.query(session_id="WI-1", tenant_id="wrong", include_settlements=False)["rows"] == []
     )
-    assert ledger.query(session_id="WI-1", tenant_id="wrong")["rows"] == []
 
 
 def test_no_agent_name_keeps_provider_source():

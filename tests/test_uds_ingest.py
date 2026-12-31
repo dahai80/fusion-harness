@@ -167,10 +167,9 @@ def test_flush_failure_requeues_not_lost_issue_373():
     assert r2["deduped"] is False, "failed event un-seen after write failure"
     assert server.stats.deduped == 0
 
-    # Next flush retries the requeued payload (plus the replay's copy —
-    # at-least-once; the ledger's INSERT OR IGNORE absorbs the double-write).
-    assert server.flush() == 2
-    assert server.ledger.written == ["req-flaky", "req-flaky"]
+    # The pending original is retried once without queuing a second copy.
+    assert server.flush() == 1
+    assert server.ledger.written == ["req-flaky"]
     # Now a replay is a real dedup.
     r3 = server.ingest_post_llm(_event("req-flaky"))
     assert r3["deduped"] is True

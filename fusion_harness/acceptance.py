@@ -151,8 +151,8 @@ def _scenario_cross_tenant_denial() -> Dict[str, Any]:
             "cached_tokens": 0,
             "raw_tokens": 7,
             "trace_context": {"work_item_id": "wi-1"},
-            "tenant_id": "tenant-a",
-        }
+        },
+        tenant_id="tenant-a",
     )
     mine = ledger.query(tenant_id="tenant-a")
     theirs = ledger.query(tenant_id="tenant-b")

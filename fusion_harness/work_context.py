@@ -9,9 +9,9 @@ bucket — context is never fabricated or reconstructed from text
 similarity.
 
 Kernel mechanism (deterministic, stdlib-only):
-- `WorkContext(work_item_id, attempt_id, arm)` — the trusted-process
-  identity triple. Set by dispatch (tenant comes from authenticated
-  identity, never from external trace headers).
+- `WorkContext` keeps the legacy work-item triple and optionally a
+  task.identity.v1 job record. Only trusted dispatch binds it; tenant
+  comes from authenticated identity, never from external trace headers.
 - `bind(ctx, work_ctx)` / `context_fields(ctx)` — funnels enrich every
   lifecycle event payload with the present fields; absence stays absent
   (no fabricated keys downstream).
@@ -29,7 +29,7 @@ Kernel mechanism (deterministic, stdlib-only):
 
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -40,31 +40,77 @@ class WorkContextError(ValueError):
     that makes accounting attributable)."""
 
 
+TASK_IDENTITY_SCHEMA = "task.identity.v1"
+_REQUIRED_JOB_IDS = ("task_id", "work_item_id", "attempt_id")
+_EXTRA_JOB_IDS = (
+    "task_id",
+    "organization_id",
+    "tenant_id",
+    "workspace_id",
+    "project_id",
+    "agent_id",
+    "session_id",
+    "idempotency_key",
+    "trace_id",
+)
+
+
+def _read_task_identity(record: Any, *, settlement: bool = False) -> Dict[str, str]:
+    if not isinstance(record, dict) or record.get("schema") != TASK_IDENTITY_SCHEMA:
+        raise WorkContextError("expected task.identity.v1 object")
+    required = (*_REQUIRED_JOB_IDS, "request_id") if settlement else _REQUIRED_JOB_IDS
+    identity = {"schema": TASK_IDENTITY_SCHEMA}
+    for key in dict.fromkeys((*required, *_EXTRA_JOB_IDS)):
+        if key not in record and key not in required:
+            continue
+        value = record.get(key)
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise WorkContextError(f"{key} must be a nonempty identity string")
+        identity[key] = value
+    return identity
+
+
 @dataclass
 class WorkContext:
     work_item_id: str
     attempt_id: str = ""
     arm: str = ""
+    task_id: str = ""
+    organization_id: str = ""
+    tenant_id: str = ""
+    workspace_id: str = ""
+    project_id: str = ""
+    agent_id: str = ""
+    session_id: str = ""
+    idempotency_key: str = ""
+    trace_id: str = ""
 
     def __post_init__(self) -> None:
         if not str(self.work_item_id or "").strip():
             raise WorkContextError("work_item_id is required (accounting unit identity)")
+        if any(getattr(self, key) != "" for key in _EXTRA_JOB_IDS):
+            _read_task_identity(self.to_record())
         self.work_item_id = str(self.work_item_id)
         self.attempt_id = str(self.attempt_id or "")
         self.arm = str(self.arm or "")
 
     def to_record(self) -> Dict[str, str]:
-        """Persist-with-job form: carried in queue dispatch payloads and
-        rehydrated on recovery — never thread-local only."""
         rec = {"work_item_id": self.work_item_id}
         if self.attempt_id:
             rec["attempt_id"] = self.attempt_id
         if self.arm:
             rec["arm"] = self.arm
+        extra = {key: getattr(self, key) for key in _EXTRA_JOB_IDS if getattr(self, key) != ""}
+        if extra:
+            rec.update(schema=TASK_IDENTITY_SCHEMA, **extra)
         return rec
 
     @classmethod
     def from_record(cls, record: Dict[str, Any]) -> "WorkContext":
+        if "schema" in record:
+            identity = _read_task_identity(record)
+            identity.pop("schema")
+            return cls(**identity, arm=str(record.get("arm") or ""))
         return cls(
             work_item_id=str(record.get("work_item_id") or ""),
             attempt_id=str(record.get("attempt_id") or ""),
@@ -86,15 +132,7 @@ def context_fields(ctx: Any) -> Dict[str, str]:
     work_ctx = getattr(ctx, "work_context", None)
     if work_ctx is None:
         return {}
-    return {
-        k: v
-        for k, v in {
-            "work_item_id": work_ctx.work_item_id,
-            "attempt_id": work_ctx.attempt_id,
-            "arm": work_ctx.arm,
-        }.items()
-        if v
-    }
+    return work_ctx.to_record()
 
 
 def fan_out(ctx: Any, count: int) -> List[WorkContext]:
@@ -104,16 +142,7 @@ def fan_out(ctx: Any, count: int) -> List[WorkContext]:
     if work_ctx is None:
         return []
     base = work_ctx.attempt_id or "a0"
-    children = []
-    for i in range(max(0, int(count))):
-        children.append(
-            WorkContext(
-                work_item_id=work_ctx.work_item_id,
-                attempt_id="%s-f%d" % (base, i),
-                arm=work_ctx.arm,
-            )
-        )
-    return children
+    return [replace(work_ctx, attempt_id="%s-f%d" % (base, i)) for i in range(max(0, int(count)))]
 
 
 def retry_context(ctx: Any) -> Optional[WorkContext]:
@@ -123,11 +152,7 @@ def retry_context(ctx: Any) -> Optional[WorkContext]:
     work_ctx = getattr(ctx, "work_context", None) if ctx is not None else None
     if work_ctx is None:
         return None
-    return WorkContext(
-        work_item_id=work_ctx.work_item_id,
-        attempt_id="retry-%s" % uuid.uuid4().hex[:8],
-        arm=work_ctx.arm,
-    )
+    return replace(work_ctx, attempt_id="retry-%s" % uuid.uuid4().hex[:8])
 
 
 class ContextualBudget:

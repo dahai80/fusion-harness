@@ -14,9 +14,9 @@ Contract (JSON-RPC 2.0 over UDS, newline-delimited):
 - telemetry.subscribe / pre_llm: server-side verdict endpoints mirroring
   #318 HarnessPolicy.pre_llm_verdict for gateway-side budget admission.
 
-Batch writes: events accumulate in a bounded in-memory buffer and flush
-to usage.db every batch_size events or flush_interval_sec, whichever
-first. Flushes are idempotent by event_id (INSERT OR IGNORE).
+Batch writes: legacy events accumulate in memory and flush to usage.db
+every batch_size events or flush_interval_sec, whichever comes first.
+The unauthenticated receiver does not accept versioned settlements.
 
 Pure stdlib (socket/threading/sqlite3).
 """
@@ -25,11 +25,19 @@ import json
 import logging
 import os
 import socket
+import sqlite3
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+
+from fusion_harness.usage_query import (
+    UsageLedger,
+    UsageQueryError,
+    _settlement_data,
+    _unattributed_post_llm,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +46,7 @@ PROTOCOL_VERSION = "1.0"
 DEFAULT_BATCH_SIZE = 20
 DEFAULT_FLUSH_INTERVAL_SEC = 2.0
 SOCKET_BACKLOG = 8
-# Cap on the in-memory dedup window (issue #373). The ledger's
-# INSERT OR IGNORE is the durable dedup; this set only short-circuits
-# acks within recent traffic and must stay bounded.
+# Recent acknowledgements are bounded; durable replay checks live in the ledger.
 MAX_SEEN_IDS = 100_000
 
 
@@ -76,11 +82,9 @@ class UdsIngestServer:
         self.flush_interval_sec = flush_interval_sec
         self.policy = policy
         self.stats = IngestStats()
-        self._buffer: List[Dict[str, Any]] = []
-        self._seen: set = set()
-        # Issue #373: bounded dedup window — the set is not persisted and
-        # durable dedup is the ledger's INSERT OR IGNORE, so evicting the
-        # oldest ids loses nothing; unbounded growth was a memory leak.
+        self._buffer: List[tuple[str, str, Dict[str, Any]]] = []
+        self._retrying: Dict[str, tuple[str, str, Dict[str, Any]]] = {}
+        self._seen: Dict[str, str] = {}
         self._seen_order: deque = deque()
         self._lock = threading.Lock()
         self._sock: Optional[socket.socket] = None
@@ -229,6 +233,7 @@ class UdsIngestServer:
                 until=float(params.get("until", 0.0) or 0.0),
                 granularity=str(params.get("granularity", "") or ""),
                 tenant_id=str(params.get("tenant_id", "")),
+                include_settlements=False,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("ingest usage.query failed: %s", exc)
@@ -255,25 +260,56 @@ class UdsIngestServer:
         return {"id": msg_id, "ok": True, "verdict": verdict}
 
     def ingest_post_llm(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """Buffer one event; dedup by request_id; flush when batch full.
-        Returns {ok, event_id, deduped} (at-least-once ack)."""
-        event_id = str(payload.get("request_id", "") or payload.get("event_id", ""))
+        if not isinstance(payload, dict):
+            return {"ok": False, "error": "post_llm params must be an object"}
+        try:
+            payload = _unattributed_post_llm(payload)
+            event_id, values, fingerprint = _settlement_data(payload, 0.0, "")
+        except UsageQueryError as exc:
+            return {"ok": False, "error": str(exc)}
+        except (TypeError, ValueError):
+            logger.warning("post_llm rejected: invalid legacy settlement")
+            return {"ok": False, "error": "invalid post_llm settlement"}
         if not event_id:
             return {"ok": False, "error": "missing request_id/event_id"}
         with self._lock:
             self.stats.received += 1
-            if event_id in self._seen:
-                self.stats.deduped += 1
-                return {"ok": True, "event_id": event_id, "deduped": True}
-            self._seen.add(event_id)
+            if isinstance(self.ledger, UsageLedger):
+                try:
+                    settled = self.ledger._check_buffered_replay(event_id, values, fingerprint)
+                except UsageQueryError as exc:
+                    return {"ok": False, "error": str(exc)}
+                except sqlite3.Error as exc:
+                    logger.error("post_llm replay check failed: %s", type(exc).__name__)
+                    return {"ok": False, "error": "usage ledger unavailable"}
+                if settled:
+                    self.stats.deduped += 1
+                    return {"ok": True, "event_id": event_id, "deduped": True}
+            pending = self._retrying.get(event_id)
+            previous = pending[1] if pending is not None else self._seen.get(event_id)
+            if previous is not None and previous != fingerprint:
+                logger.warning("post_llm rejected: conflicting settlement replay")
+                return {"ok": False, "error": "conflicting settlement replay"}
+            if pending is None:
+                if previous is not None:
+                    self.stats.deduped += 1
+                    return {"ok": True, "event_id": event_id, "deduped": True}
+                pending = (event_id, fingerprint, payload)
+                self._remember(event_id, fingerprint)
+                self._buffer.append(pending)
+            if len(self._buffer) >= self.batch_size:
+                # The timer must not take this batch before its caller knows the outcome.
+                _, outcome = self._flush_locked(submitted=pending)
+                if outcome is not None:
+                    return {"event_id": event_id, **outcome} if outcome["ok"] else outcome
+            return {"ok": True, "event_id": event_id, "deduped": False}
+
+    def _remember(self, event_id: str, fingerprint: str) -> None:
+        if event_id not in self._seen:
             self._seen_order.append(event_id)
-            while len(self._seen_order) > MAX_SEEN_IDS:
-                self._seen.discard(self._seen_order.popleft())
-            self._buffer.append(payload)
-            should_flush = len(self._buffer) >= self.batch_size
-        if should_flush:
-            self.flush()
-        return {"ok": True, "event_id": event_id, "deduped": False}
+        self._seen[event_id] = fingerprint
+        while len(self._seen_order) > MAX_SEEN_IDS:
+            self._seen.pop(self._seen_order.popleft(), None)
 
     def _flush_loop(self) -> None:
         while self._running:
@@ -281,38 +317,50 @@ class UdsIngestServer:
             self.flush()
 
     def flush(self) -> int:
-        """Batch-write buffered events to the ledger; idempotent."""
         with self._lock:
-            if not self._buffer:
-                return 0
-            batch = self._buffer
-            self._buffer = []
-        written = 0
-        failed: List[Dict[str, Any]] = []
-        if self.ledger is not None:
-            for payload in batch:
-                try:
-                    self.ledger.record_post_llm(payload)
-                    written += 1
-                except Exception as exc:  # noqa: BLE001 - flush is best-effort per event
-                    logger.error("ledger write failed for %s: %s", payload.get("request_id"), exc)
-                    failed.append(payload)
-        with self._lock:
-            self.stats.flushed += written
-            self.stats.flushes += 1
-            if failed:
-                # Issue #373: a failed write must NOT leave the id in _seen —
-                # the gateway holds an ok ack, so its retry would be deduped
-                # against a buffer that dropped the event: silent permanent
-                # loss. Un-see and re-buffer for the next flush.
-                for payload in failed:
-                    eid = str(payload.get("request_id", "") or payload.get("event_id", ""))
-                    self._seen.discard(eid)
-                    try:
-                        self._seen_order.remove(eid)
-                    except ValueError:
-                        pass
-                    self._buffer.append(payload)
-                logger.warning("requeued %d failed event(s) for retry", len(failed))
-        logger.info("ingest flush: %d event(s) written", written)
+            written, _ = self._flush_locked()
         return written
+
+    def _flush_locked(
+        self, submitted: Optional[tuple[str, str, Dict[str, Any]]] = None
+    ) -> tuple[int, Optional[Dict[str, Any]]]:
+        if not self._buffer:
+            return 0, None
+        batch, self._buffer = self._buffer, []
+        written = 0
+        outcome = None
+        if self.ledger is not None:
+            for pending in batch:
+                event_id, fingerprint, payload = pending
+                try:
+                    if isinstance(self.ledger, UsageLedger):
+                        inserted = self.ledger.record_post_llm(payload, tenant_id="")
+                    else:
+                        unattributed = {k: v for k, v in payload.items() if k != "tenant_id"}
+                        inserted = self.ledger.record_post_llm(unattributed)
+                except UsageQueryError:
+                    reply = {"ok": False, "error": "conflicting settlement replay"}
+                    self._retrying.pop(event_id, None)
+                    logger.warning("post_llm flush discarded rejected settlement")
+                except Exception as exc:  # noqa: BLE001 - flush is best-effort per event
+                    reply = {"ok": False, "error": "usage ledger unavailable"}
+                    self._retrying[event_id] = pending
+                    self._buffer.append(pending)
+                    logger.error("post_llm flush failed; requeued event: %s", type(exc).__name__)
+                else:
+                    reply = {"ok": True, "deduped": inserted is False}
+                    written += inserted is not False
+                    self._retrying.pop(event_id, None)
+                    self._remember(event_id, fingerprint)
+                if not reply["ok"]:
+                    # Only keep the unsuccessful event's pending fingerprint, not its ACK.
+                    if self._seen.pop(event_id, None) is not None:
+                        self._seen_order.remove(event_id)
+                if pending is submitted:
+                    outcome = reply
+                    if reply.get("deduped"):
+                        self.stats.deduped += 1
+        self.stats.flushed += written
+        self.stats.flushes += 1
+        logger.info("ingest flush: %d event(s) written", written)
+        return written, outcome

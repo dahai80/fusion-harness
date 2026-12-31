@@ -38,7 +38,7 @@ from fusion_harness.permissions import (
 )
 from fusion_harness.sandbox import ExecutionTier, SandboxPolicy
 from fusion_harness.stream_guard import LoopDetector
-from fusion_harness.work_context import context_fields
+from fusion_harness.work_context import TASK_IDENTITY_SCHEMA, WorkContext, context_fields
 
 logger = logging.getLogger(__name__)
 
@@ -890,6 +890,8 @@ class LLMFunnel:
         post_llm_dispatcher=None,
         provider: str = "mlx",
         policy=None,
+        *,
+        settlement_sink=None,
     ):
         self.hooks = hooks
         self.lifecycle = lifecycle_bus or LifecycleBus()
@@ -897,6 +899,7 @@ class LLMFunnel:
         self.telemetry_engine = telemetry_engine
         self.budget_ref = budget_ref
         self.post_llm_dispatcher = post_llm_dispatcher
+        self.settlement_sink = settlement_sink
         self.provider = provider
         self._llm_started = {}
         self.policy = policy
@@ -1084,6 +1087,21 @@ class LLMFunnel:
         parse_error: bool = False,
     ) -> None:
         self.calls += 1
+        identity = None
+        if usage and self.settlement_sink is not None:
+            work = getattr(ctx, "work_context", None)
+            if isinstance(work, WorkContext):
+                record = work.to_record()
+                if record.get("schema") == TASK_IDENTITY_SCHEMA:
+                    record.pop("arm", None)
+                    identity = record
+        if identity is not None:
+            # Use the same normalized counts for v1 budget input and settlement.
+            prompt_total, cached = CacheTelemetry._extract(usage)
+            cached = cached or int(usage.get("prompt_cached", 0) or 0)
+            completion_total = int(
+                usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
+            )
         # N8 metering: feed per-call usage into the wired budget. Billing is
         # unconditional on parse success (issue #91): a billed call whose
         # output failed to parse still counts against the budget — the
@@ -1097,8 +1115,12 @@ class LLMFunnel:
             # are billed at a fraction of the full price — caps meter the
             # uncached remainder only. Cache telemetry above still tracks
             # raw totals.
-            prompt_tokens = billable_prompt_tokens(usage)
-            completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+            if identity is not None:
+                prompt_tokens = max(0, prompt_total - cached)
+                completion_tokens = completion_total
+            else:
+                prompt_tokens = billable_prompt_tokens(usage)
+                completion_tokens = int(usage.get("completion_tokens", 0) or 0)
             spent_before = _budget_spent(budget)
             try:
                 budget.record_usage(prompt_tokens, completion_tokens, graph_id=graph_id)
@@ -1117,45 +1139,37 @@ class LLMFunnel:
         # Issue #317: post_llm event push for downstream cost/telemetry
         # consumers (fusion-console P0-3) — the single source of truth for
         # cost rows. Dispatch never raises; a dead subscriber spools.
-        if self.post_llm_dispatcher is not None and usage:
+        settlement_failure = None
+        if usage and (self.post_llm_dispatcher is not None or self.settlement_sink is not None):
             try:
                 from fusion_harness.post_llm_push import build_post_llm_event
 
-                # Issue #431: use the module's own extractor so Anthropic-
-                # style usage (input_tokens / output_tokens / cache_*_input
-                # _tokens) is counted the same way billable_prompt_tokens
-                # counts it. Hand-extracting only OpenAI-style keys yielded
-                # prompt_total=0 and a NEGATIVE metered_tokens (0 - cached),
-                # which build_post_llm_event rejects, dropping the whole
-                # settlement row inside the swallowed except.
-                extracted_total, extracted_cached = CacheTelemetry._extract(usage)
-                prompt_total = (
-                    int(usage.get("prompt_tokens", 0) or 0)
-                    or int(usage.get("input_tokens", 0) or 0)
-                    or extracted_total
+                if identity is None:
+                    # Preserve the unversioned wire totals used by legacy consumers.
+                    extracted_total, extracted_cached = CacheTelemetry._extract(usage)
+                    prompt_total = (
+                        int(usage.get("prompt_tokens", 0) or 0)
+                        or int(usage.get("input_tokens", 0) or 0)
+                        or extracted_total
+                    )
+                    completion_total = int(
+                        usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
+                    )
+                    cached = extracted_cached or int(usage.get("prompt_cached", 0) or 0)
+                # Issue #400: a turn can carry several billable requests.
+                request_id = str(
+                    getattr(ctx, "request_id", "")
+                    or "%s-%d-%s"
+                    % (
+                        str(getattr(ctx, "turn_id", "") or "call"),
+                        self.calls,
+                        uuid.uuid4().hex[:12],
+                    )
                 )
-                completion_total = int(
-                    usage.get("completion_tokens", 0) or usage.get("output_tokens", 0) or 0
-                )
-                # Issue #378 F4: same extraction as CacheTelemetry — nested
-                # OpenAI prompt_tokens_details.cached_tokens was reported 0.
-                cached = extracted_cached or int(usage.get("prompt_cached", 0) or 0)
+                if identity is not None:
+                    identity["request_id"] = request_id
                 event = build_post_llm_event(
-                    # Issue #400: the settlement key must be unique per
-                    # billable call. turn_id is not a per-request identity —
-                    # a turn can carry several billed calls, and a colliding
-                    # request_id makes the spool overwrite rows and the
-                    # ingest dedup drop them. Only an explicit request_id
-                    # is trusted; otherwise mint a per-call settlement ID.
-                    request_id=str(
-                        getattr(ctx, "request_id", "")
-                        or "%s-%d-%s"
-                        % (
-                            str(getattr(ctx, "turn_id", "") or "call"),
-                            self.calls,
-                            uuid.uuid4().hex[:12],
-                        )
-                    ),
+                    request_id=request_id,
                     provider=self.provider,
                     model=model,
                     metered_tokens=per_call_metered
@@ -1174,10 +1188,16 @@ class LLMFunnel:
                         "brain_mode": str(getattr(ctx, "brain_mode", "") or ""),
                         "agent_name": str(getattr(ctx, "agent_name", "") or node_label),
                     },
+                    task_identity=identity,
                 )
-                self.post_llm_dispatcher.dispatch(event)
-            except Exception as e:
-                logger.warning("post_llm dispatcher dispatch failed: %s", e)
+                if identity is not None:
+                    self.settlement_sink(event)
+                elif self.post_llm_dispatcher is not None:
+                    self.post_llm_dispatcher.dispatch(event)
+            except Exception as exc:
+                logger.warning("post_llm settlement emission failed: %s", type(exc).__name__)
+                if identity is not None:
+                    settlement_failure = exc
         self._emit(
             "agent",
             "llm_after",
@@ -1241,6 +1261,8 @@ class LLMFunnel:
                     )
             except Exception as e:
                 logger.warning("llm_after hook error: %s", e)
+        if settlement_failure is not None:
+            raise settlement_failure
 
     def _emit(self, domain, event: str, payload: dict, ctx) -> None:
         # Issue #264: work-item context rides every lifecycle event when
