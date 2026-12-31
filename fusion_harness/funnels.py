@@ -38,7 +38,7 @@ from fusion_harness.permissions import (
 )
 from fusion_harness.sandbox import ExecutionTier, SandboxPolicy
 from fusion_harness.stream_guard import LoopDetector
-from fusion_harness.work_context import context_fields
+from fusion_harness.work_context import TASK_IDENTITY_SCHEMA, WorkContext, context_fields
 
 logger = logging.getLogger(__name__)
 
@@ -890,6 +890,8 @@ class LLMFunnel:
         post_llm_dispatcher=None,
         provider: str = "mlx",
         policy=None,
+        *,
+        settlement_sink=None,
     ):
         self.hooks = hooks
         self.lifecycle = lifecycle_bus or LifecycleBus()
@@ -897,6 +899,7 @@ class LLMFunnel:
         self.telemetry_engine = telemetry_engine
         self.budget_ref = budget_ref
         self.post_llm_dispatcher = post_llm_dispatcher
+        self.settlement_sink = settlement_sink
         self.provider = provider
         self._llm_started = {}
         self.policy = policy
@@ -1117,9 +1120,18 @@ class LLMFunnel:
         # Issue #317: post_llm event push for downstream cost/telemetry
         # consumers (fusion-console P0-3) — the single source of truth for
         # cost rows. Dispatch never raises; a dead subscriber spools.
-        if self.post_llm_dispatcher is not None and usage:
+        settlement_failure = None
+        if usage and (self.post_llm_dispatcher is not None or self.settlement_sink is not None):
+            identity = None
             try:
                 from fusion_harness.post_llm_push import build_post_llm_event
+
+                work = getattr(ctx, "work_context", None)
+                if self.settlement_sink is not None and isinstance(work, WorkContext):
+                    record = work.to_record()
+                    if record.get("schema") == TASK_IDENTITY_SCHEMA:
+                        record.pop("arm", None)
+                        identity = record
 
                 # Issue #431: use the module's own extractor so Anthropic-
                 # style usage (input_tokens / output_tokens / cache_*_input
@@ -1140,22 +1152,20 @@ class LLMFunnel:
                 # Issue #378 F4: same extraction as CacheTelemetry — nested
                 # OpenAI prompt_tokens_details.cached_tokens was reported 0.
                 cached = extracted_cached or int(usage.get("prompt_cached", 0) or 0)
+                # Issue #400: a turn can carry several billable requests.
+                request_id = str(
+                    getattr(ctx, "request_id", "")
+                    or "%s-%d-%s"
+                    % (
+                        str(getattr(ctx, "turn_id", "") or "call"),
+                        self.calls,
+                        uuid.uuid4().hex[:12],
+                    )
+                )
+                if identity is not None:
+                    identity["request_id"] = request_id
                 event = build_post_llm_event(
-                    # Issue #400: the settlement key must be unique per
-                    # billable call. turn_id is not a per-request identity —
-                    # a turn can carry several billed calls, and a colliding
-                    # request_id makes the spool overwrite rows and the
-                    # ingest dedup drop them. Only an explicit request_id
-                    # is trusted; otherwise mint a per-call settlement ID.
-                    request_id=str(
-                        getattr(ctx, "request_id", "")
-                        or "%s-%d-%s"
-                        % (
-                            str(getattr(ctx, "turn_id", "") or "call"),
-                            self.calls,
-                            uuid.uuid4().hex[:12],
-                        )
-                    ),
+                    request_id=request_id,
                     provider=self.provider,
                     model=model,
                     metered_tokens=per_call_metered
@@ -1174,10 +1184,16 @@ class LLMFunnel:
                         "brain_mode": str(getattr(ctx, "brain_mode", "") or ""),
                         "agent_name": str(getattr(ctx, "agent_name", "") or node_label),
                     },
+                    task_identity=identity,
                 )
-                self.post_llm_dispatcher.dispatch(event)
-            except Exception as e:
-                logger.warning("post_llm dispatcher dispatch failed: %s", e)
+                if identity is not None:
+                    self.settlement_sink(event)
+                elif self.post_llm_dispatcher is not None:
+                    self.post_llm_dispatcher.dispatch(event)
+            except Exception as exc:
+                logger.warning("post_llm settlement emission failed: %s", type(exc).__name__)
+                if identity is not None:
+                    settlement_failure = exc
         self._emit(
             "agent",
             "llm_after",
@@ -1241,6 +1257,8 @@ class LLMFunnel:
                     )
             except Exception as e:
                 logger.warning("llm_after hook error: %s", e)
+        if settlement_failure is not None:
+            raise settlement_failure
 
     def _emit(self, domain, event: str, payload: dict, ctx) -> None:
         # Issue #264: work-item context rides every lifecycle event when

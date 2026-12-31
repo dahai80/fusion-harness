@@ -20,15 +20,17 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, List, Optional
 
 from fusion_harness.telemetry_spool import TelemetrySpool
+from fusion_harness.work_context import _read_task_identity
 
 logger = logging.getLogger(__name__)
 
 EVENT_METHOD = "post_llm"
+USAGE_SETTLEMENT_SCHEMA = "usage.settlement.v1"
 DEFAULT_SUBSCRIBER_TTL_SEC = 300.0
 SPOOL_PREFIX = "post_llm"
 
 
-class PostLlmPushError(Exception):
+class PostLlmPushError(ValueError):
     pass
 
 
@@ -58,9 +60,30 @@ class PostLlmEvent:
     # tokens_out instead of deriving dead columns from bundled counts.
     prompt_total: int = 0
     completion_tokens: int = 0
+    task_identity: Optional[Dict[str, str]] = None
 
     def to_payload(self) -> Dict[str, Any]:
-        return asdict(self)
+        payload = asdict(self)
+        if self.task_identity is None:
+            payload.pop("task_identity")
+        else:
+            payload["schema"] = USAGE_SETTLEMENT_SCHEMA
+        return payload
+
+
+def _declares_settlement(payload: Any) -> bool:
+    return isinstance(payload, dict) and ("schema" in payload or "task_identity" in payload)
+
+
+def _read_settlement_identity(payload: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    if not _declares_settlement(payload):
+        return None
+    if payload.get("schema") != USAGE_SETTLEMENT_SCHEMA:
+        raise PostLlmPushError("expected usage.settlement.v1")
+    identity = _read_task_identity(payload.get("task_identity"), settlement=True)
+    if payload.get("request_id") != identity["request_id"]:
+        raise PostLlmPushError("settlement request_id mismatch")
+    return identity
 
 
 def build_post_llm_event(
@@ -76,6 +99,7 @@ def build_post_llm_event(
     trace_context: Optional[Dict[str, str]] = None,
     prompt_total: int = 0,
     completion_tokens: int = 0,
+    task_identity: Optional[Dict[str, str]] = None,
 ) -> PostLlmEvent:
     if not request_id or not provider or not model:
         raise PostLlmPushError("request_id, provider, model are required")
@@ -85,6 +109,14 @@ def build_post_llm_event(
         raise PostLlmPushError("token counts must be >= 0")
     if generation_duration_ms < 0:
         raise PostLlmPushError("generation_duration_ms must be >= 0")
+    if task_identity is not None:
+        task_identity = _read_settlement_identity(
+            {
+                "schema": USAGE_SETTLEMENT_SCHEMA,
+                "request_id": request_id,
+                "task_identity": task_identity,
+            }
+        )
     return PostLlmEvent(
         request_id=request_id,
         provider=provider,
@@ -98,6 +130,7 @@ def build_post_llm_event(
         trace_context=dict(trace_context or {}),
         prompt_total=prompt_total,
         completion_tokens=completion_tokens,
+        task_identity=task_identity,
     )
 
 
@@ -187,6 +220,11 @@ class PostLlmDispatcher:
         the spool with the successful endpoints recorded as already
         delivered. Returns {pushed: [endpoints], spooled: bool}."""
         payload = event.to_payload()
+        if _declares_settlement(payload):
+            logger.warning(
+                "post_llm dispatch blocked: versioned settlement needs authenticated sink"
+            )
+            return {"pushed": [], "spooled": False, "blocked": "authenticated_sink_required"}
         pushed: List[str] = []
         failed = False
         self.prune_expired()
@@ -217,21 +255,26 @@ class PostLlmDispatcher:
         if not self._subscribers:
             return 0
         replayed = 0
-        for event_id, body in self.spool.due()[:max_batch]:
-            delivered: set = set()
+        eligible = 0
+        for event_id, body in self.spool.due():
+            if eligible >= max_batch:
+                break
             try:
                 raw = json.loads(body)
             except (ValueError, UnicodeDecodeError) as exc:
                 logger.error("spool replay decode failed for %s: %s", event_id, exc)
                 self.spool.ack(event_id)
+                eligible += 1
                 continue
-            if isinstance(raw, dict) and "event" in raw and "delivered" in raw:
-                payload = raw["event"]
-                delivered = set(raw["delivered"])
-            else:
-                # Legacy row (pre-#400 raw payload): fan out to all
-                # current subscribers, best effort.
-                payload = raw
+            envelope = isinstance(raw, dict) and "event" in raw and "delivered" in raw
+            payload = raw["event"] if envelope else raw
+            if _declares_settlement(raw) or _declares_settlement(payload):
+                logger.warning(
+                    "post_llm replay held: versioned settlement needs authenticated sink"
+                )
+                continue
+            delivered = set(raw["delivered"]) if envelope else set()
+            eligible += 1
             targets = [e for e in list(self._subscribers) if e not in delivered]
             if not targets:
                 # Every registered subscriber already has this event.

@@ -34,7 +34,7 @@ from fusion_harness.tool_admit import (
     ToolAdmitError,
     ToolAdmitFence,
 )
-from fusion_harness.usage_query import UsageLedger
+from fusion_harness.usage_query import UsageLedger, _unattributed_post_llm
 
 logger = logging.getLogger(__name__)
 
@@ -307,6 +307,7 @@ class HarnessService:
             until=float(params.get("until", 0.0) or 0.0),
             granularity=str(params.get("granularity", "") or ""),
             tenant_id=str(params.get("tenant_id", "")),
+            include_settlements=False,
         )
         rows = []
         for row in out["rows"]:
@@ -410,13 +411,12 @@ class HarnessService:
         return {"ok": True, "verdict": verdict}
 
     def _post_llm(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """post_llm: gateway forwards a completed LLM call for ledger recording.
-        Idempotent by request_id (INSERT OR IGNORE)."""
-        event_id = str(params.get("request_id", "") or params.get("event_id", "") or "")
+        payload = _unattributed_post_llm(params)
+        event_id = str(payload.get("request_id", "") or payload.get("event_id", "") or "")
         if not event_id:
             raise ValueError("missing request_id/event_id")
-        inserted = self.ledger.record_post_llm(params)
-        logger.info("post_llm event=%s deduped=%s", event_id, not inserted)
+        inserted = self.ledger.record_post_llm(payload, tenant_id="")
+        logger.info("post_llm legacy settlement deduped=%s", not inserted)
         return {"ok": True, "event_id": event_id, "deduped": not inserted}
 
 

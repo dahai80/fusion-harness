@@ -51,6 +51,15 @@ export FUSION_FUNNEL_PERMISSIONS=off   # 或 FUSION_FUNNEL_REQUIRE_PERMISSIONS=0
 
 每次以此方式跳过的调用都会记录 `permission enforcement DISABLED via ...` —— 不存在静默解除武装的部署。完整环境变量表见 [docs/contract.md](docs/contract.md) §5。
 
+## 任务身份与用量结算（未发布）
+
+宿主可用 `LLMFunnel(settlement_sink=...)` 将已绑定任务的单次调用结算发送给
+受信进程内回调，由回调向 `UsageLedger.record_post_llm` 单独传入受信租户。
+账本验证新版用量数据，按租户和请求去重并拒绝内容冲突的重放。旧版 Socket
+继续传送旧版计量事件，其中的租户标签只用于旧版筛选；新版结算必须等服务间
+来源认证接通后才能通过 Socket 启用。
+参见 [FP-002 契约与合成样例](docs/contract.md#fp-002-task-identity-and-usage-settlement-unreleased)。
+
 ## 安装
 
 从 PyPI：
